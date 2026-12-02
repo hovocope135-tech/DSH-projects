@@ -48,6 +48,18 @@ const asksToClose = text => CLOSING_ASKS.some(re => re.test(text))
 const asksToDrop = (project, text) => DROP_ASKS.some(re => re.test(text))
   && (/线程/.test(text) || [...project.threads.values()].some(t => flat(t.title).length >= 4 && flat(text).includes(flat(t.title))))
 
+/**
+ * What a delivered task's summary says once the owner has said something more (「我给任务追加一些描述后，任务还是处于待验收
+ * 状态」). The owner reads it on the card, so it says whose words took the task back to work and what they were about; 40
+ * characters is enough to recognise it beside the title. It is the platform's first line — the executor rewrites the
+ * summary when it knows what it is changing.
+ */
+function reworkSummary(body) {
+  const said = String(body ?? '').replace(/\s+/g, ' ').trim()
+  if (!said) return '用户又说了话，重新处理中'
+  return `用户追加了描述，重新处理中：${said.length > 40 ? `${said.slice(0, 40)}…` : said}`
+}
+
 const ACTION_LABEL = {
   open_thread: { label: '打开线程', tier: 'safe-read' },
   reply: { label: '回一句', tier: 'local-write' },
@@ -305,6 +317,33 @@ export class Actions {
     return { ok: true }
   }
 
+  /**
+   * The owner said something more in a task they had already delivered, so it is being reworked and the card must not keep
+   * reading 待验收 until the next version is delivered. That rule used to live only in the executor's instructions
+   * (「先 update_card 把状态改回 working」) and a run that skipped it left the board wrong. Every way the owner's words
+   * reach a task goes through here: the task page, typing straight into the task's Session, the coordinator relaying their
+   * words, and the personal assistant passing a request on.
+   * Three lines are left alone. A closed task stays closed. A task in 等你 still waits for the answer to its question — the
+   * answer decides whether there is new work at all. Acceptance words are the owner ending the task, not asking for more:
+   * done still comes from update_card, and it should not pass through 进行中 on the way. A bare question in a delivered task
+   * does go back to 进行中 (the platform cannot tell it from a request); the executor puts the card back to 待验收 when it
+   * answers, and its instructions say so.
+   */
+  reopenForRework(projectId, threadId, body) {
+    const project = this.store.get(projectId)
+    const thread = threadId ? project?.threads.get(threadId) : undefined
+    if (thread === undefined || thread.resolved === true || thread.state !== 'review_ready') return false
+    if (this.store.pendingDecisions(project, thread.id).length > 0) return false
+    if (asksToClose(String(body ?? ''))) return false
+    this.commit(project.id, {
+      type: 'thread.updated', threadId: thread.id,
+      patch: { state: 'working', summary: reworkSummary(body) },
+      by: { kind: 'system', id: 'host' },
+      to: [],
+    }, 'thread_state')
+    return true
+  }
+
   ownerPost({ projectId, threadId, text: body, file_paths = [], typed }, context = {}) {
     const project = this.store.get(projectId)
     const content = text(body, '消息')
@@ -336,6 +375,7 @@ export class Actions {
       ...(context.handoff ? { handoff: context.handoff } : {}),
       ...(own ? { typed: own } : {}),
     }, mentions.length > 0 ? 'mention' : 'message')
+    this.reopenForRework(projectId, thread?.id, own ?? content)
     return { messageId: event.messageId }
   }
 
@@ -367,6 +407,7 @@ export class Actions {
       type: 'message.posted', messageId: this.store.newMessageId(), threadId,
       author: { kind: 'human', id: 'owner' }, trust: 'principal', text: content, mentions: [], to: [], native: true,
     }, 'message')
+    this.reopenForRework(projectId, threadId, content)
     return { messageId: event.messageId }
   }
 
@@ -414,6 +455,7 @@ export class Actions {
       author: { kind: 'assistant', id: MIRA }, trust: 'relay', text: content, mentions: [], to: [workerKey(threadId)],
       via: 'personal', ...(sourceRef ? { sourceRef } : {}),
     }, 'message')
+    this.reopenForRework(projectId, threadId, content)
     return { messageId: event.messageId }
   }
 
@@ -842,10 +884,16 @@ export class Actions {
         throw new Error(`线程「${name}」${target.resolved === true ? '已归档' : '已经完成（用户验收过）'}，关了的线程不重开，这条话没转。用户要在它基础上改或补：open_thread 新开一条给同一负责人（note 写明是「${name}」的后续，cite 用户原话 id）；只是问它的情况：read_thread 自己看，在群聊里答。`)
       }
     }
+    const cited = this.cites(project, cite_message_ids)
     this.commit(project.id, {
       type: 'relay.sent', relayId: this.store.newMessageId(), from, fromThreadId, toThreadId,
-      text: text(body, 'text'), cited: this.cites(project, cite_message_ids), to: [toKey],
+      text: text(body, 'text'), cited, to: [toKey],
     }, 'relay')
+    // The owner's words relayed into a delivered task take it back to work, exactly as typing them there would, and the
+    // summary quotes their words rather than the relaying assistant's. A relay carrying only another assistant's words
+    // moves no card state.
+    const ownerSaid = toThreadId === undefined ? undefined : cited.map(id => project.messages.get(id)).find(message => message?.author?.kind === 'human')
+    if (ownerSaid) this.reopenForRework(project.id, toThreadId, ownerSaid.text)
   }
 
   // ------------------------------------------------------------- Mira
