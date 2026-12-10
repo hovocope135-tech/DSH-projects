@@ -2344,7 +2344,7 @@ window.__ModuleLoader__.load({
 			});
 			// 最近 holds conversations only (tasks); a project's own chat is reached from its row above.
 			const recent = allTasks(snap).filter(({ t }) => !t.resolved)
-				.map(({ p, t }) => ({ key: p.id + t.id, at: t.updatedAt || 0, title: t.title, hint: parts(p.name, taskPill(t)[0]), status: taskStatus(t), selected: Boolean(onScreen && here === t.sessionId), open: () => openTask(p.id, t) }))
+				.map(({ p, t }) => ({ key: p.id + t.id, at: t.updatedAt || 0, title: t.title, hint: parts(p.name, taskPill(t)[0]), state: taskPill(t)[0], status: taskStatus(t), selected: Boolean(onScreen && here === t.sessionId), open: () => openTask(p.id, t) }))
 				.sort((a, b) => b.at - a.at).slice(0, 5);
 			void hash;
 			return h("nav", { className: "mp-workspaces", "aria-label": "个人助理与项目" },
@@ -2352,9 +2352,11 @@ window.__ModuleLoader__.load({
 				projectRows,
 				!snap.projects.length ? h("div", { className: "mp-workspace-empty" }, "还没有项目，点上面的 + 新建") : null,
 				recent.length ? h("div", { className: "mp-workspaces-head" }, h("span", null, "最近")) : null,
-				recent.map(r => h("button", { key: r.key, type: "button", className: "mp-workspace-thread mp-workspace-recent" + (r.selected ? " mp-workspace-selected" : ""), onClick: r.open },
+				// One line each, as Claude's sidebar lists recent chats: status, title, and the state where the project rows show theirs.
+				recent.map(r => h("button", { key: r.key, type: "button", className: "mp-workspace-thread mp-workspace-recent" + (r.selected ? " mp-workspace-selected" : ""), title: `${r.title}\n${r.hint}`, onClick: r.open },
 					h(StatusIcon, { status: r.status }),
-					h("span", null, h("span", { className: "mp-workspace-recent-title" }, r.title), h("small", { className: "mp-workspace-recent-meta" }, r.hint)))),
+					h("span", { className: "mp-workspace-recent-title" }, r.title),
+					r.state ? h("small", { className: "mp-workspace-meta" }, r.state) : null)),
 				snap.error ? h("p", { role: "status", className: "mp-workspace-empty" }, "正在重新连接") : null);
 		}
 
@@ -2462,10 +2464,18 @@ window.__ModuleLoader__.load({
 				h("span", { className: "mp4-time mp4-muted" }, t.updatedAt ? clock(t.updatedAt) : ""));
 			// Grouped by what each task needs, as Claude Projects groups its threads: yours to act on first, then running, then to accept.
 			const groups = taskGroups(project.threads), archived = project.threads.filter(t => t.resolved && t.state !== "done");
-			return h(React.Fragment, null,
+			return h("div", { className: "mp4-tgroups" },
 				groups.map(g => h(Section, { key: g.key, label: `${g.label} ${g.items.length}` }, g.items.map(row))),
-				groups.length + archived.length === 0 ? h("p", { className: "mp4-muted" }, "还没有任务") : null,
+				groups.length + archived.length === 0 ? h(TasksEmpty) : null,
 				archived.length ? h("details", { className: "mp4-fold" }, h("summary", null, `已归档 ${archived.length}`), archived.map(row)) : null);
+		}
+
+		/** No task yet: what this list is and how one gets here, instead of a bare 「还没有任务」. */
+		function TasksEmpty() {
+			return h("div", { className: "mp4-empty" },
+				h("span", { className: "mp4-empty-icon", "aria-hidden": true }, h(Icon, { name: "tasks", size: 16 })),
+				h("p", { className: "mp4-empty-title" }, "还没有任务"),
+				h("p", { className: "mp4-empty-body" }, "在项目对话里说一件要做的事，助理会开成任务，进展和交付都在这里。"));
 		}
 
 		function ProjectMemory({ project }) {
@@ -5114,11 +5124,9 @@ html[data-theme="dark"] :is(.mp-page,.mp-trace-dialog,.mp-observation-dialog,.mp
 .mp-workspaces .mp-workspace-project>span{flex:1}
 .mp-workspace-meta{flex:none;font-size:14px;color:var(--dsw-alias-label-tertiary);line-height:24px}
 .mp-workspace-meta-wait{color:var(--rx-yellow-11)}
-.mp-workspaces .mp-workspace-recent{align-items:flex-start;padding:8px 8px}
-.mp-workspace-recent .mp-workspace-dot{margin-top:8px}
-.mp-workspace-recent>span{display:flex;flex-direction:column;min-width:0}
-.mp-workspace-recent-title,.mp-workspace-recent-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mp-workspace-recent-meta{font-size:14px;line-height:24px;color:var(--dsw-alias-label-tertiary)}
+.mp-workspaces .mp-workspace-recent{align-items:center;padding:4px 8px}
+.mp-workspace-recent>.mp-workspace-recent-title{flex:1;min-width:0}
+.mp-workspace-recent-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mp-workspaces .mp-workspaces-head:not(:first-of-type){padding-top:16px}
 .mp-task-tab{padding:16px;display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:24px;color:var(--dsw-alias-label-primary);overflow:auto;height:100%;box-sizing:border-box}
 .mp-task-tab-head{display:flex;align-items:center;gap:8px;font-size:14px;line-height:24px}
@@ -5547,7 +5555,7 @@ button.mp4-tl-chip{cursor:pointer;color:var(--mp4-fg)}button.mp4-tl-chip:hover{b
 .mp4-wgroup-note{margin:0 8px 4px;font-size:14px;line-height:24px;color:var(--mp4-fg3)}
 .mp4-wrow{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:12px;align-items:flex-start;width:100%;padding:8px 8px;border-radius:8px}.mp4-wrow:hover{background:var(--mp4-hover)}.mp4-wrow:focus-visible{outline:2px solid var(--rx-blue-9);outline-offset:-2px}
 .mp4-wrow-lead{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px}.mp4-wrow-lead .mp4-app{border-radius:4px}
-.mp4-wmark{display:inline-flex}.mp4-status{display:block;flex:none}.mp4-row>.mp4-status{margin-top:4px}.mp4-tree-row .mp4-row>.mp4-status{margin-top:0}.mp-workspace-recent>.mp4-status{margin-top:4px}
+.mp4-wmark{display:inline-flex}.mp4-status{display:block;flex:none}.mp4-row>.mp4-status{margin-top:4px}.mp4-tree-row .mp4-row>.mp4-status{margin-top:0}.mp-workspace-recent>.mp4-status{margin-top:0}
 .mp4-pmark{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:8px;line-height:1;font-style:normal}.mp4-pmark-plain{border-radius:0;background:none;box-shadow:none}
 .mp-workspaces .mp-workspace-project>.mp4-pmark{flex:none;overflow:visible}.mp4-pmark svg{display:block}.mp4-project-card .mp4-pmark{border-radius:8px}
 .mp4-wgroup-name{display:inline-flex;align-items:center;gap:8px}.mp4-crumb-up .mp4-pmark{margin-right:4px}
@@ -5789,7 +5797,7 @@ html[data-mira-ball] .mp4-panel-body{margin-bottom:var(--mira-pet-room,112px);-w
 /* left column additions */
 .mp4-entry{position:relative;display:inline-flex}
 
-.mp-workspace-recent .mp4-dot{margin-top:8px}
+.mp-workspace-recent .mp4-dot{margin-top:0}
 /* Our cards on DSH's 开始 page: DSH's own guide card, and the cell of a card that belongs to another level hidden */
 .mp4-guide-entry{box-sizing:border-box;width:100%;min-height:40px;display:flex;align-items:center;gap:12px;padding:8px 20px;color:var(--dsw-alias-label-primary,var(--rx-gray-12));font:inherit;text-align:left;background:var(--dsw-alias-bg-layer-1,#fff);border:.5px solid var(--dsw-alias-border-l3,var(--rx-gray-6));border-radius:var(--dsl-guide-entry-radius,12px);cursor:pointer}
 .mp4-guide-entry:hover{background:var(--dsw-alias-interactive-bg-hover,var(--rx-gray-3))}
@@ -5873,7 +5881,9 @@ div:has(> [data-slot="sidebar.right.tab.guide.entry"] [data-mira-guide-skip]){di
 .mp4-letter-av{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;border-radius:8px;font-weight:600;line-height:1;color:color-mix(in srgb,var(--av-tint) 70%,var(--rx-gray-12));background-color:color-mix(in srgb,var(--av-tint) 16%,var(--rx-gray-1));background-image:repeating-conic-gradient(color-mix(in srgb,var(--av-tint) 10%,transparent) 0 25%,transparent 0 50%);background-size:4px 4px}
 .mp4-file-filter{height:32px;border-radius:8px;background:var(--mp4-fill);border-color:transparent}.mp4-file-filter:focus{background:var(--rx-gray-1);border-color:var(--rx-gray-7);box-shadow:none}.mp4-file-filter::-webkit-search-cancel-button{filter:grayscale(1);opacity:.45;cursor:pointer}
 .mp4-row.mp4-row-line{display:flex;align-items:center;gap:8px;min-height:32px;padding:8px 8px;border-radius:8px}.mp4-row-line .mp4-row-title{flex:1;min-width:0;font-size:14px;line-height:24px;font-weight:400;color:var(--mp4-fg)}.mp4-row-line .mp4-time{flex:none;font-size:14px;line-height:24px}.mp4-row-line.mp4-row-on{background:var(--rx-gray-3)}.mp4-row-line .mp4-row-main{flex:1;min-width:0;display:flex;flex-direction:column}.mp4-row-line .mp4-row-main .mp4-row-title{flex:none}.mp4-row-line .mp4-row-now{font-size:14px;line-height:24px;color:var(--rx-gray-11)}.mp4-row.mp4-row-line:has(.mp4-row-now){align-items:flex-start}
-[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:has(~ [data-chat-flow-kind="turn-tail"]){opacity:0;transition:opacity 150ms ease-out}[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="assistant-step"]:hover + [data-chat-flow-kind="turn-tail"],[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:hover,[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:focus-within{opacity:1}.mp4-row-progress{flex:none;font-size:14px;line-height:24px;padding:0 8px;border-radius:8px;background:var(--rx-gray-3);color:var(--rx-gray-11);font-variant-numeric:tabular-nums}
+[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:has(~ [data-chat-flow-kind="turn-tail"]):not(:has(.mp4-turnposts)){opacity:0;transition:opacity 150ms ease-out}[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="turn-tail"]:has(~ [data-chat-flow-kind="turn-tail"]):not(:has(.mp4-turnposts)){max-height:0;margin-top:0!important;overflow:hidden;transition:opacity 150ms ease-out,max-height 150ms ease-out,margin-top 150ms ease-out}[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="assistant-step"]:hover + [data-chat-flow-kind="turn-tail"]:not(:has(.mp4-turnposts)),[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="turn-tail"]:not(:has(.mp4-turnposts)):is(:hover,:focus-within){max-height:48px;margin-top:12px!important}[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="assistant-step"]:hover + [data-chat-flow-kind="turn-tail"],[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:hover,[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:focus-within{opacity:1}.mp4-row-progress{flex:none;font-size:14px;line-height:24px;padding:0 8px;border-radius:8px;background:var(--rx-gray-3);color:var(--rx-gray-11);font-variant-numeric:tabular-nums}
+.mp4-tgroups{display:flex;flex-direction:column;gap:16px}.mp4-tgroups .mp4-sec{gap:0}.mp4-tgroups .mp4-sec>.mp4-k{margin:0 0 4px;padding:0 8px;font-size:14px;line-height:24px;font-weight:500;color:var(--rx-gray-11)}
+.mp4-empty{display:flex;flex-direction:column;align-items:center;gap:4px;margin:48px auto 0;max-width:280px;text-align:center}.mp4-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;margin-bottom:8px;border-radius:12px;background:var(--rx-gray-3);color:var(--rx-gray-11)}.mp4-empty-title{margin:0;font-size:16px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-empty-body{margin:0;font-size:14px;line-height:24px;color:var(--rx-gray-11)}
 .mp-retention-dialog .mp-handoff-form>label{margin:0;padding:12px 16px;border:.5px solid var(--rx-gray-6);background:var(--rx-gray-1)}.mp-retention-dialog .mp-handoff-form>label+label{margin-top:-16px;border-top-width:0}.mp-retention-dialog .mp-handoff-form>label:first-of-type{border-radius:12px 12px 0 0}.mp-retention-dialog .mp-handoff-form>label:last-of-type{border-radius:0 0 12px 12px}.mp-retention-dialog .mp-handoff-form>label:first-of-type:last-of-type{border-radius:12px}
 .mp4-seg{flex:none;display:inline-flex;gap:4px;padding:4px;border-radius:8px;background:var(--rx-gray-3)}.mp4-seg>button{all:unset;cursor:pointer;padding:4px 12px;border-radius:8px;font-size:14px;line-height:24px;color:var(--mp4-fg3)}.mp4-seg>button.mp4-seg-on{background:var(--rx-gray-1,#fff);color:var(--mp4-fg);font-weight:500;box-shadow:0 0 0 .5px var(--rx-gray-6)}.mp4-seg>button:disabled{opacity:.45;cursor:default}.mp4-seg>button:focus-visible{outline:2px solid var(--rx-blue-9);outline-offset:1px}
 .mp4-kb{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start}
