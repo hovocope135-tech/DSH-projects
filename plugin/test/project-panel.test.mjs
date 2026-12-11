@@ -1,10 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs"
+import { readFileSync, mkdtempSync, rmSync } from "node:fs"
 import { runInNewContext } from "node:vm"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { lookArt, LOOK_ART_KEYS, LOOK_ART_STATES, LOOK_ART_SIZES } from "../lib/look-art.js"
 import { ProjectStore, COORDINATOR } from "../lib/store.js"
 import { Actions } from "../lib/actions.js"
 
@@ -13,33 +12,19 @@ const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8"
 runInNewContext(source, { window: { __ModuleLoader__: { load(definition) { client = definition.factory(() => ({})) } } } })
 const plain = x => JSON.parse(JSON.stringify(x))
 
-test("every drawn character has all six states at all four sizes, and the client and server agree on which looks", () => {
-  const files = new Set(readdirSync(new URL("../lib/look-art/", import.meta.url)))
-  for (const k of LOOK_ART_KEYS) for (const s of LOOK_ART_STATES) for (const n of LOOK_ART_SIZES) assert.ok(files.has(`${k}-${s}-${n}.webp`), `${k}-${s}-${n}`)
-  assert.deepEqual(plain(client.LOOK_ART).map(a => a.key).sort(), [...LOOK_ART_KEYS].sort())
-  // Each template wears its own drawing.
-  for (const t of client.LOOK_TEMPLATES) assert.equal(client.lookArtKey(t), t.id)
+test("outside the studio the assistant is a minimal mark: ring and dot in DSH's tokens, the state only in the dot and a quiet motion", () => {
+  assert.equal(client.MARK_STATE.look, "working"); assert.equal(client.MARK_STATE.happy, "done"); assert.equal(client.MARK_STATE.sleeping, "idle"); assert.equal(client.MARK_STATE.ask, "neutral")
+  assert.match(source, /if \(!look\) return h\(TacitMark, \{ size, state: face \}\)/, "no look passed (sidebar, header, note icons) draws the mark")
+  assert.match(source, /\.mp4-tmark-done \.mp4-tmark-dot\{fill:var\(--dsw-alias-state-success-primary/)
+  assert.match(source, /\.mp4-tmark-arc\{stroke:var\(--dsw-alias-state-business-primary/)
+  assert.match(source, /prefers-reduced-motion:reduce\)\{\.mp4-tmark-arc/)
+  assert.doesNotMatch(source, /look-art|lookArtKey/, "the drawn characters are gone")
 })
 
-test("a look wears a drawing only when colour, body and accessory match one; the eyes do not matter", () => {
-  assert.equal(client.lookArtKey({ color: "orange", shape: "block", eyes: "sleepy", accessory: "headphones" }), "orange-block-headphones")
-  assert.equal(client.lookArtKey({ color: "orange", shape: "block", eyes: "dot", accessory: "headphones" }), "orange-block-headphones")
-  assert.equal(client.lookArtKey({ color: "green", shape: "block", accessory: "headphones" }), null, "other looks keep the pixel figure")
-  assert.equal(client.lookArtKey(null), "sprout", "no look yet is the default Tacit")
-})
-
-test("the art address picks the state from either face vocabulary and a size sharp on a 2x screen", () => {
-  assert.equal(client.lookArtSrc("sprout", "ask", 16), "api/mira-projects/look-art?name=sprout-neutral-32")
-  assert.equal(client.lookArtSrc("sprout", "look", 22), "api/mira-projects/look-art?name=sprout-working-64")
-  assert.equal(client.lookArtSrc("owl", "happy", 44), "api/mira-projects/look-art?name=owl-done-128")
-  assert.equal(client.lookArtSrc("owl", "sleeping", 112), "api/mira-projects/look-art?name=owl-idle-256")
-  assert.equal(client.lookArtSrc("owl", "waiting", 400), "api/mira-projects/look-art?name=owl-waiting-256")
-})
-
-test("the server hands out only names it knows", () => {
-  assert.ok(lookArt("sprout-done-64").length > 100)
-  assert.ok(lookArt("orange-block-headphones-error-256").length > 100)
-  for (const bad of ["../client.js", "sprout-done-65", "sprout-happy-64", "nobody-done-64", "sprout-done-64.webp", "", null]) assert.equal(lookArt(bad), null, String(bad))
+test("the task panel takes DSH's own tokens, so it follows DSH's theme", () => {
+  assert.match(source, /\.mp4-tabpane \.mp4-tgroups\{--mp4-fg:var\(--dsw-alias-label-primary/)
+  const block = source.slice(source.indexOf(".mp4-recent{"), source.indexOf(".mp4-task-manage{"))
+  assert.doesNotMatch(block, /#f76b15|--rx-gray-\d/, "no colour of our own and no Radix greys in the panel")
 })
 
 test("file cards say how long ago as Claude Projects does", () => {

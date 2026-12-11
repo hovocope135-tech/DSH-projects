@@ -2393,7 +2393,7 @@ window.__ModuleLoader__.load({
 			// The character shows what the workspace is doing: working, just finished, or resting with its neutral face.
 			const nav = useSnapshot(), personal = usePersonal();
 			const scene = workspaceScene(allTasks(nav).map(x => x.t), personal.status === "running", Date.now());
-			const face = scene.state === "working" ? "working" : scene.state === "done" ? "done" : "neutral";
+			const face = scene.state === "sleeping" ? "neutral" : scene.state;
 			return h("span", { className: "mp4-entry-dot", title: scene.title, style: { width: size, height: size } }, h(MiraPortrait, { size, face }));
 		}
 		/** The assistant's pixel avatar at the head of its own conversation; nothing in other conversations. */
@@ -4878,34 +4878,22 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 2026-12-11: the drawn characters (lib/look-art.js on the server, made with an image model). A look wears one when its
-		 * colour, body and accessory are a template's or the owner's orange block with headphones; any other look keeps its pixels.
+		 * 2026-12-11 (the owner: 「科技感，甚至弱化形象，极简化」): outside the look studio the assistant is a small mark drawn
+		 * in DSH's own colours, not a character. A ring and a dot; the state shows only in the dot's colour and a quiet motion.
 		 */
-		const LOOK_ART = [
-			{ key: "sprout", color: "yellow", shape: "mochi", accessory: "sprout" }, { key: "owl", color: "purple", shape: "round", accessory: "glasses" },
-			{ key: "spark", color: "orange", shape: "mochi", accessory: "antenna" }, { key: "tidy", color: "teal", shape: "block", accessory: "cap" },
-			{ key: "calm", color: "blue", shape: "round", accessory: "headphones" }, { key: "bow", color: "pink", shape: "mochi", accessory: "bow" },
-			{ key: "orange-block-headphones", color: "orange", shape: "block", accessory: "headphones" },
-		];
-		/** The drawn character a look wears, or null for the pixel figure. */
-		function lookArtKey(look) {
-			const L = { ...LOOK_DEFAULT, ...(look || {}) }, hit = LOOK_ART.find(a => a.color === L.color && a.shape === L.shape && a.accessory === L.accessory);
-			return hit ? hit.key : null;
+		const MARK_STATE = { ask: "neutral", neutral: "neutral", look: "working", working: "working", happy: "done", done: "done", waiting: "waiting", sleep: "idle", sleeping: "idle", idle: "idle", error: "error" };
+		function TacitMark({ size = 20, state = "neutral", title }) {
+			const st = MARK_STATE[state] || "neutral";
+			return h("svg", { className: "mp4-tmark mp4-tmark-" + st, width: size, height: size, viewBox: "0 0 20 20", role: title ? "img" : undefined, "aria-label": title || undefined, "aria-hidden": title ? undefined : true },
+				h("circle", { className: "mp4-tmark-ring", cx: 10, cy: 10, r: 8.25, fill: "none", strokeWidth: 1.5 }),
+				st === "working" ? h("path", { className: "mp4-tmark-arc", d: "M10 1.75A8.25 8.25 0 0 1 18.25 10", fill: "none", strokeWidth: 1.5, strokeLinecap: "round" }) : null,
+				h("circle", { className: "mp4-tmark-dot", cx: 10, cy: 10, r: st === "idle" ? 2.5 : 3.5 }));
 		}
-		/** Faces by either vocabulary (the pixel faces, the scene states) to the drawn states, and back to the pixel faces. */
-		const ART_STATE = { ask: "neutral", neutral: "neutral", look: "working", working: "working", happy: "done", done: "done", waiting: "waiting", sleep: "idle", sleeping: "idle", idle: "idle", error: "error" };
-		const PIXEL_FACE = { neutral: "ask", working: "look", done: "happy", waiting: "ask", idle: "sleep", error: "ask" };
-		/** The art's address at the smallest size that is still sharp on a 2× screen. */
-		function lookArtSrc(key, face, size) {
-			const px = [32, 64, 128, 256].find(s => s >= size * 2) || 256;
-			return `api/mira-projects/look-art?name=${key}-${ART_STATE[face] || "neutral"}-${px}`;
-		}
-		const brokenArt = new Set();
 		function MiraPortrait({ size = 20, look, face = "ask" }) {
-			const personal = usePersonal(), L = look || personal.look || null, key = lookArtKey(L), [, redraw] = useState(0);
-			if (key && !brokenArt.has(key)) return h("img", { className: "mp4-portrait mp4-portrait-art", src: lookArtSrc(key, face, size), width: size, height: size, alt: "", "aria-hidden": true, draggable: false,
-				onError: () => { brokenArt.add(key); redraw(n => n + 1); } });
-			face = PIXEL_FACE[ART_STATE[face]] || face;
+			// The studio passes the look it is editing and still draws the pixel figure there; everywhere else is the mark.
+			if (!look) return h(TacitMark, { size, state: face });
+			const personal = usePersonal(), L = look || personal.look || null;
+			face = { neutral: "ask", working: "look", done: "happy", waiting: "ask", idle: "sleep", error: "ask" }[MARK_STATE[face]] || face;
 			return h("svg", { viewBox: "0 0 14 12", width: size, height: Math.round(size * 12 / 14), shapeRendering: "crispEdges", "aria-hidden": true, className: "mp4-portrait" },
 				lookPortrait(L, face).map(([x, y, w, c]) => h("rect", { key: x + "-" + y, x, y, width: w + 0.02, height: 1.02, fill: c })));
 		}
@@ -4980,9 +4968,6 @@ window.__ModuleLoader__.load({
 					h("div", { className: "mp4-studio-main" },
 						h("div", { className: "mp4-studio-stage" },
 							h(MiraPortrait, { look: draft, size: 112 }),
-							// A drawn character shows how it looks while it works, finishes, waits on you or hits a problem.
-							lookArtKey(draft) ? h("div", { className: "mp4-studio-states" }, [["idle", "歇着"], ["working", "干活"], ["done", "做完"], ["waiting", "等你"], ["error", "出错"]].map(([face, label]) =>
-								h("span", { key: face, title: label }, h(MiraPortrait, { look: draft, size: 28, face })))) : null,
 							h("input", { className: "mp4-studio-name", value: draft.name, maxLength: 12, placeholder: "名字", onChange: e => setDraft(d => ({ ...d, name: e.target.value })), "aria-label": "助理的名字" }),
 							draft.traits.length ? h("span", { className: "mp4-muted" }, draft.traits.join("、")) : null),
 						steps[step]),
@@ -5778,7 +5763,11 @@ button.mp4-dock-note-text{all:unset;box-sizing:border-box;cursor:pointer;min-wid
 .mp4-swatches{display:flex;flex-wrap:wrap;gap:8px}.mp4-swatch{all:unset;box-sizing:border-box;cursor:pointer;width:24px;height:24px;border-radius:50%;box-shadow:0 0 0 .5px rgba(0,0,0,.12);transition:box-shadow 250ms ease-out}.mp4-swatch-on{box-shadow:0 0 0 2px var(--rx-gray-1,#fff),0 0 0 3.5px currentColor}.mp4-swatch:focus-visible{outline:2px solid var(--rx-gray-8);outline-offset:3px}
 .mp4-entry-dot{display:inline-grid;place-items:center;flex:none}
 .mp4-head-avatar{display:inline-flex;align-items:center;margin-right:8px}.mp4-portrait{display:block;flex:none}
-.mp4-portrait-art{object-fit:contain;user-select:none}.mp4-studio-states{display:flex;gap:4px;justify-content:center}.mp4-studio-states>span{display:inline-flex;border-radius:4px}
+.mp4-tmark{display:block;flex:none;color:var(--dsw-alias-label-primary,#0f1115)}.mp4-tmark-ring{stroke:var(--dsw-alias-border-l3,rgba(0,0,0,.12))}.mp4-tmark-dot{fill:currentColor}
+.mp4-tmark-idle .mp4-tmark-dot{fill:var(--dsw-alias-label-caption,#adb2b8)}.mp4-tmark-done .mp4-tmark-dot{fill:var(--dsw-alias-state-success-primary,#22c55e)}.mp4-tmark-waiting .mp4-tmark-dot{fill:var(--dsw-alias-state-warn-primary,#f59e0b)}.mp4-tmark-error .mp4-tmark-dot{fill:var(--dsw-alias-state-error-primary,#ec1313)}
+.mp4-tmark-arc{stroke:var(--dsw-alias-state-business-primary,#4176e6);transform-origin:10px 10px;animation:mp4-tmark-spin 1.2s linear infinite}.mp4-tmark-waiting .mp4-tmark-dot{animation:mp4-tmark-pulse 1.6s ease-in-out infinite}
+@keyframes mp4-tmark-spin{to{transform:rotate(360deg)}}@keyframes mp4-tmark-pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.mp4-tmark-arc,.mp4-tmark-waiting .mp4-tmark-dot{animation:none}}
 /* A task link opens the task here, not a web page: no globe in front of it. */
 a[href^="https://task.local/"]>svg:first-child{display:none}
 /* DESIGN.md: one set of tokens and components for 待你决定, 时间线 and 项目与任务 (direction 2: white, hairline cards). Lines and hover are mixed from the text colour, so dark mode follows by itself. */
@@ -6005,23 +5994,24 @@ div:has(> [data-slot="sidebar.right.tab.guide.entry"] [data-mira-guide-skip]){di
 .mp4-row.mp4-row-line{display:flex;align-items:center;gap:8px;min-height:32px;padding:8px 8px;border-radius:8px}.mp4-row-line .mp4-row-title{flex:1;min-width:0;font-size:14px;line-height:24px;font-weight:400;color:var(--mp4-fg)}.mp4-row-line .mp4-time{flex:none;font-size:14px;line-height:24px}.mp4-row-line.mp4-row-on{background:var(--rx-gray-3)}.mp4-row-line .mp4-row-main{flex:1;min-width:0;display:flex;flex-direction:column}.mp4-row-line .mp4-row-main .mp4-row-title{flex:none}.mp4-row-line .mp4-row-now{font-size:14px;line-height:24px;color:var(--rx-gray-11)}.mp4-row.mp4-row-line:has(.mp4-row-now){align-items:flex-start}
 [data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:has(~ [data-chat-flow-kind="turn-tail"]):not(:has(.mp4-turnposts)){opacity:0;transition:opacity 150ms ease-out}[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="turn-tail"]:has(~ [data-chat-flow-kind="turn-tail"]):not(:has(.mp4-turnposts)){max-height:0;margin-top:0!important;overflow:hidden;transition:opacity 150ms ease-out,max-height 150ms ease-out,margin-top 150ms ease-out}[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="assistant-step"]:hover + [data-chat-flow-kind="turn-tail"]:not(:has(.mp4-turnposts)),[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="turn-tail"]:not(:has(.mp4-turnposts)):is(:hover,:focus-within){max-height:48px;margin-top:12px!important}[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="assistant-step"]:hover + [data-chat-flow-kind="turn-tail"],[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:hover,[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:focus-within{opacity:1}.mp4-row-progress{flex:none;font-size:14px;line-height:24px;padding:0 8px;border-radius:8px;background:var(--rx-gray-3);color:var(--rx-gray-11);font-variant-numeric:tabular-nums}
 .mp4-tgroups{display:flex;flex-direction:column;gap:16px}.mp4-tgroups .mp4-sec{gap:0}.mp4-tgroups .mp4-sec>.mp4-k{margin:0 0 4px;padding:0 8px;font-size:14px;line-height:24px;font-weight:500;color:var(--rx-gray-11)}
-/* 2026-12-11 Claude Projects layout: recent files strip, foldable groups 「空闲 · 2」, rows with computer mark, summary and output thumbnail on a thin tree line */
+/* 2026-12-11 Claude Projects' structure in DSH's own look: DSH's label, border, hover and state tokens (they follow its light and dark themes), DSH's radii, no colour of our own */
+.mp4-tabpane .mp4-tgroups{--mp4-fg:var(--dsw-alias-label-primary,var(--rx-gray-12));--mp4-fg2:var(--dsw-alias-label-secondary,var(--rx-gray-11));--mp4-fg3:var(--dsw-alias-label-tertiary,var(--rx-gray-10));--mp4-hover:var(--dsw-alias-interactive-bg-hover,var(--mp4-t-hover));--mp4-on:var(--dsw-alias-interactive-bg-active,rgba(38,49,72,.1));--mp4-hair:var(--dsw-alias-border-l1,var(--mp4-t-line));--mp4-hair2:var(--dsw-alias-border-l2,var(--mp4-t-border))}
 .mp4-recent{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 8px}
-.mp4-fcard{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px;border-radius:12px;border:1px solid var(--rx-gray-4);background:var(--mp4-bg)}.mp4-fcard:hover{border-color:var(--rx-gray-6);background:var(--rx-gray-2)}.mp4-fcard:focus-visible{outline:2px solid var(--mp4-fg3);outline-offset:2px}
-.mp4-fcard-name{font-size:14px;line-height:24px;color:var(--mp4-fg);min-width:0}.mp4-fcard-time{font-size:14px;line-height:24px;color:var(--rx-gray-10)}
-.mp4-thumb{position:relative;display:block;overflow:hidden;height:72px;border-radius:8px;background:var(--rx-gray-2);border:1px solid var(--rx-gray-3)}.mp4-thumb img{display:block;width:100%;height:100%;object-fit:cover}
-.mp4-thumb-text{position:absolute;left:8px;top:4px;width:calc(200% - 32px);font-size:14px;line-height:24px;color:var(--rx-gray-11);white-space:pre-wrap;word-break:break-all;transform:scale(.5);transform-origin:0 0;pointer-events:none}
-.mp4-thumb-kind{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;line-height:24px;font-weight:600;color:var(--rx-gray-9);letter-spacing:.04em}
-.mp4-thumb-all{display:flex;align-items:center;justify-content:center;color:var(--rx-gray-10);background:var(--rx-gray-1);border-style:dashed}
+.mp4-fcard{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px;border-radius:var(--dsw-radius-md,12px);border:1px solid var(--mp4-hair2);background:var(--dsw-alias-bg-layer-1,var(--mp4-bg))}.mp4-fcard:hover{background:var(--mp4-hover)}.mp4-fcard:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px}
+.mp4-fcard-name{font-size:14px;line-height:24px;color:var(--mp4-fg);min-width:0}.mp4-fcard-time{font-size:14px;line-height:24px;color:var(--mp4-fg3)}
+.mp4-thumb{position:relative;display:block;overflow:hidden;height:72px;border-radius:var(--dsw-radius-sm,8px);background:var(--mp4-hover);border:1px solid var(--mp4-hair)}.mp4-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.mp4-thumb-text{position:absolute;left:8px;top:4px;width:calc(200% - 32px);font-size:14px;line-height:24px;color:var(--mp4-fg2);white-space:pre-wrap;word-break:break-all;transform:scale(.5);transform-origin:0 0;pointer-events:none}
+.mp4-thumb-kind{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--dsh-font-family-code-default,monospace);font-size:14px;line-height:24px;color:var(--mp4-fg3)}
+.mp4-thumb-all{display:flex;align-items:center;justify-content:center;color:var(--mp4-fg3);background:transparent;border-style:dashed;border-color:var(--mp4-hair2)}
 .mp4-tgroup{display:flex;flex-direction:column}
-.mp4-tgroup-head{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:8px;font-size:14px;line-height:24px;font-weight:500;color:var(--rx-gray-11)}.mp4-tgroup-head:hover{background:var(--mp4-hover)}.mp4-tgroup-head:focus-visible{outline:2px solid var(--mp4-fg3)}
-.mp4-trow{display:flex;flex-direction:column;border-radius:8px}.mp4-trow-on>.mp4-row{background:var(--rx-gray-3)}
+.mp4-tgroup-head{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:var(--dsw-radius-sm,8px);font-size:14px;line-height:24px;color:var(--mp4-fg3)}.mp4-tgroup-head:hover{background:var(--mp4-hover);color:var(--mp4-fg2)}.mp4-tgroup-head:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6)}
+.mp4-trow{display:flex;flex-direction:column;border-radius:var(--dsw-radius-sm,8px)}.mp4-trow-on>.mp4-row{background:var(--mp4-on)}.mp4-trow .mp4-row-now{color:var(--mp4-fg3)}
 .mp4-row-head{display:flex;align-items:center;gap:8px;min-width:0}.mp4-row-head .mp4-row-title{flex:0 1 auto}
-.mp4-row-pc{position:relative;flex:none;display:inline-flex;color:var(--rx-gray-10)}.mp4-row-pc-dot{position:absolute;right:-4px;top:-4px;width:8px;height:8px;border-radius:999px;background:#f76b15;box-shadow:0 0 0 2px var(--mp4-bg)}
-.mp4-trow-out{all:unset;box-sizing:border-box;cursor:pointer;position:relative;display:flex;align-items:center;gap:8px;margin:0 8px 8px 36px;padding:4px 12px 4px 4px;align-self:flex-start;max-width:min(400px,calc(100% - 44px));border-radius:12px;border:1px solid var(--rx-gray-4);background:var(--mp4-bg)}.mp4-trow-out:hover{border-color:var(--rx-gray-6);background:var(--rx-gray-2)}.mp4-trow-out:focus-visible{outline:2px solid var(--mp4-fg3)}
-.mp4-trow-out::before{content:"";position:absolute;left:-20px;top:-12px;width:16px;height:32px;border-left:1px solid var(--rx-gray-6);border-bottom:1px solid var(--rx-gray-6);border-bottom-left-radius:8px}
+.mp4-row-pc{position:relative;flex:none;display:inline-flex;color:var(--mp4-fg3)}.mp4-row-pc-dot{position:absolute;right:-4px;top:-4px;width:8px;height:8px;border-radius:999px;background:var(--dsw-alias-state-business-primary,#4176e6);box-shadow:0 0 0 2px var(--dsw-alias-bg-base,#fff)}
+.mp4-trow-out{all:unset;box-sizing:border-box;cursor:pointer;position:relative;display:flex;align-items:center;gap:8px;margin:0 8px 8px 36px;padding:4px 12px 4px 4px;align-self:flex-start;max-width:min(400px,calc(100% - 44px));border-radius:var(--dsw-radius-md,12px);border:1px solid var(--mp4-hair2);background:var(--dsw-alias-bg-layer-1,var(--mp4-bg))}.mp4-trow-out:hover{background:var(--mp4-hover)}.mp4-trow-out:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6)}
+.mp4-trow-out::before{content:"";position:absolute;left:-20px;top:-12px;width:16px;height:32px;border-left:1px solid var(--mp4-hair2);border-bottom:1px solid var(--mp4-hair2);border-bottom-left-radius:8px}
 .mp4-trow-out .mp4-thumb{flex:none;width:64px;height:48px}.mp4-trow-out .mp4-thumb-text{width:calc(200% - 8px)}
-.mp4-trow-out-text{display:flex;flex-direction:column;min-width:0}.mp4-trow-out-text b{font-size:14px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-trow-out-text span{font-size:14px;line-height:24px;color:var(--rx-gray-10)}
+.mp4-trow-out-text{display:flex;flex-direction:column;min-width:0}.mp4-trow-out-text b{font-size:14px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-trow-out-text span{font-size:14px;line-height:24px;color:var(--mp4-fg3)}
 .mp4-task-manage{display:flex;flex-direction:column;gap:4px;padding:8px 0}.mp4-task-manage-acts{display:flex;gap:16px}.mp4-task-rename{display:flex;gap:8px;align-items:center}.mp4-task-rename .mp4-input{flex:1;min-width:0}
 .mp4-empty{display:flex;flex-direction:column;align-items:center;gap:4px;margin:48px auto 0;max-width:280px;text-align:center}.mp4-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;margin-bottom:8px;border-radius:12px;background:var(--rx-gray-3);color:var(--rx-gray-11)}.mp4-empty-title{margin:0;font-size:16px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-empty-body{margin:0;font-size:14px;line-height:24px;color:var(--rx-gray-11)}
 .mp-retention-dialog .mp-handoff-form>label{margin:0;padding:12px 16px;border:.5px solid var(--rx-gray-6);background:var(--rx-gray-1)}.mp-retention-dialog .mp-handoff-form>label+label{margin-top:-16px;border-top-width:0}.mp-retention-dialog .mp-handoff-form>label:first-of-type{border-radius:12px 12px 0 0}.mp-retention-dialog .mp-handoff-form>label:last-of-type{border-radius:0 0 12px 12px}.mp-retention-dialog .mp-handoff-form>label:first-of-type:last-of-type{border-radius:12px}
@@ -6253,7 +6243,7 @@ div:has(> [data-slot="sidebar.right.tab.guide.entry"] [data-mira-guide-skip]){di
 		exports.executionRows = executionRows;
 		exports.livePosts = livePosts; exports.turnPosts = turnPosts; exports.readView = readView; exports.rememberSnapshot = rememberSnapshot; exports.heldView = heldView; exports.taskGroups = taskGroups; exports.taskProgress = taskProgress; exports.taskStatusLine = taskStatusLine; exports.taskNow = taskNow;
 		exports.skillDiff = skillDiff; exports.kanbanLine = kanbanLine; exports.STATUS_LOOK = STATUS_LOOK; exports.bannerOf = bannerOf; exports.timelineRows = timelineRows; exports.deliveredFiles = deliveredFiles; exports.sizeLabel = sizeLabel;
-		exports.mentionCandidates = mentionCandidates; exports.deliveryOrder = deliveryOrder; exports.titledOnly = titledOnly; exports.mentionClipboard = mentionClipboard; exports.mentionText = mentionText; exports.mentionNames = mentionNames; exports.mentionRule = mentionRule; exports.iconSpec = iconSpec; exports.modelName = modelName; exports.executorOf = executorOf; exports.shownName = shownName; exports.isProjectExecutor = isProjectExecutor; exports.taskStatus = taskStatus; exports.projectLook = projectLook; exports.layoutTimeline = layoutTimeline; exports.readWake = readWake; exports.wakeMessages = wakeMessages; exports.typedInSession = typedInSession; exports.workspaceScene = workspaceScene; exports.inboxItems = inboxItems; exports.miraScene = miraScene; exports.sceneShift = sceneShift; exports.isTemplate = isTemplate; exports.lookCells = lookCells; exports.lookPortrait = lookPortrait; exports.lookArtKey = lookArtKey; exports.shortAgo = shortAgo; exports.recentFiles = recentFiles; exports.taskOutput = taskOutput; exports.isIdle = isIdle; exports.lookArtSrc = lookArtSrc; exports.LOOK_ART = LOOK_ART; exports.bestTemplate = bestTemplate; exports.hotkeyFrom = hotkeyFrom; exports.hotkeyMatches = hotkeyMatches; exports.hotkeyLabel = hotkeyLabel; exports.LOOK_TEMPLATES = LOOK_TEMPLATES; exports.LINE_BODIES = LINE_BODIES; exports.LINE_ACCESSORIES = LINE_ACCESSORIES; exports.ICONS = ICONS; exports.PROJECT_TINTS = PROJECT_TINTS; exports.PROJECT_ICON_NAMES = PROJECT_ICON_NAMES; exports.PROJECT_ICON_SHAPES = PROJECT_ICON_SHAPES;
+		exports.mentionCandidates = mentionCandidates; exports.deliveryOrder = deliveryOrder; exports.titledOnly = titledOnly; exports.mentionClipboard = mentionClipboard; exports.mentionText = mentionText; exports.mentionNames = mentionNames; exports.mentionRule = mentionRule; exports.iconSpec = iconSpec; exports.modelName = modelName; exports.executorOf = executorOf; exports.shownName = shownName; exports.isProjectExecutor = isProjectExecutor; exports.taskStatus = taskStatus; exports.projectLook = projectLook; exports.layoutTimeline = layoutTimeline; exports.readWake = readWake; exports.wakeMessages = wakeMessages; exports.typedInSession = typedInSession; exports.workspaceScene = workspaceScene; exports.inboxItems = inboxItems; exports.miraScene = miraScene; exports.sceneShift = sceneShift; exports.isTemplate = isTemplate; exports.lookCells = lookCells; exports.lookPortrait = lookPortrait; exports.shortAgo = shortAgo; exports.recentFiles = recentFiles; exports.taskOutput = taskOutput; exports.isIdle = isIdle; exports.TacitMark = TacitMark; exports.MARK_STATE = MARK_STATE; exports.bestTemplate = bestTemplate; exports.hotkeyFrom = hotkeyFrom; exports.hotkeyMatches = hotkeyMatches; exports.hotkeyLabel = hotkeyLabel; exports.LOOK_TEMPLATES = LOOK_TEMPLATES; exports.LINE_BODIES = LINE_BODIES; exports.LINE_ACCESSORIES = LINE_ACCESSORIES; exports.ICONS = ICONS; exports.PROJECT_TINTS = PROJECT_TINTS; exports.PROJECT_ICON_NAMES = PROJECT_ICON_NAMES; exports.PROJECT_ICON_SHAPES = PROJECT_ICON_SHAPES;
 		exports.createRevisionFeed = createRevisionFeed;
 		exports.pickAsk = pickAsk; exports.inboxProjects = inboxProjects; exports.inboxNotes = inboxNotes; exports.noteAsks = noteAsks; exports.suggestionsFor = suggestionsFor; exports.panelFits = panelFits;
 		return module.exports;
