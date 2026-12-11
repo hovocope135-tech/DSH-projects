@@ -4,6 +4,7 @@ import { problem } from './connector-adapters.js'
 const TOKEN_URLS = {
   gmail: 'https://oauth2.googleapis.com/token',
   'qq-mail': 'https://wx.mail.qq.com/oauth/token',
+  'graph-mail': 'https://login.microsoftonline.com/organizations/oauth2/v2.0/token',
 }
 
 export function validCredential(raw, accountId) {
@@ -23,6 +24,7 @@ export async function accessTokenFor(config, { credential, fetch: fetcher = fetc
   if (!url) return credential.token
   const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: credential.refreshToken, client_id: credential.clientId })
   if (credential.clientSecret) body.set('client_secret', credential.clientSecret)
+  if (typeof credential.scope === 'string' && credential.scope) body.set('scope', credential.scope)
   let response, data
   try {
     response = await fetcher(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString(), redirect: 'error', signal })
