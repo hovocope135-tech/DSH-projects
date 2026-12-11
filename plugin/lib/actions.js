@@ -589,7 +589,7 @@ export class Actions {
     return { ok: true, projectId, name: project.name, pausedAutomations: [...project.automations.values()].filter(task => task.status === 'paused').length }
   }
 
-  ownerUpdateThread({ projectId, threadId, resolved, state }) {
+  ownerUpdateThread({ projectId, threadId, resolved, state, title }) {
     const project = this.store.get(projectId)
     if (!project.threads.has(threadId)) throw new Error('没有这个线程')
     const thread = project.threads.get(threadId)
@@ -598,6 +598,12 @@ export class Actions {
     )) throw new Error('这位成员已移出项目；需要继续工作请新开线程交给在职成员')
     const patch = {}
     if (typeof resolved === 'boolean') patch.resolved = resolved
+    // The owner may rename a task (Claude Projects: rename a thread). One line, at most 80 characters.
+    if (title !== undefined) {
+      const name = typeof title === 'string' ? title.replace(/\s+/g, ' ').trim() : ''
+      if (!name || name.length > 80) throw new Error('任务名要写一行字，最多 80 个字')
+      if (name !== thread.title) patch.title = name
+    }
     if (state !== undefined) {
       if (!THREAD_STATES.includes(state)) throw new Error('状态无效')
       patch.state = state

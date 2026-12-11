@@ -2390,7 +2390,11 @@ window.__ModuleLoader__.load({
 		}
 		/** The assistant in the nav: its dot, a little inside the box the host's line icons use. */
 		function MiraEntryDot({ size = 20 }) {
-			return h("span", { className: "mp4-entry-dot", style: { width: size, height: size } }, h(MiraPortrait, { size }));
+			// The character shows what the workspace is doing: working, just finished, or resting with its neutral face.
+			const nav = useSnapshot(), personal = usePersonal();
+			const scene = workspaceScene(allTasks(nav).map(x => x.t), personal.status === "running", Date.now());
+			const face = scene.state === "working" ? "working" : scene.state === "done" ? "done" : "neutral";
+			return h("span", { className: "mp4-entry-dot", title: scene.title, style: { width: size, height: size } }, h(MiraPortrait, { size, face }));
 		}
 		/** The assistant's pixel avatar at the head of its own conversation; nothing in other conversations. */
 		function MiraHeaderAvatar({ sessionId }) {
@@ -2425,12 +2429,15 @@ window.__ModuleLoader__.load({
 						h("span", { className: "mp4-time" }, r.time)))))));
 		}
 
-		/** A project's tasks by what each needs: 等你处理 (a decision or a failure), 进行中, 待验收, 已完成; empty groups left out. */
+		/** On, but no turn running and none queued: Claude Projects lists these as Idle. Only when the server says so. */
+		const isIdle = t => isRunning(t) && !!t.experience?.execution && !t.experience.execution.active && t.experience.execution.phase !== "queued" && t.status !== "running" && t.status !== "queued";
+		/** A project's tasks by what each needs: 等你处理 (a decision or a failure), 进行中, 空闲, 待验收, 已完成; empty groups left out. */
 		function taskGroups(threads) {
 			const list = threads || [];
 			return [
 				{ key: "yours", label: "等你处理", items: list.filter(t => !t.resolved && (t.state === "blocked" || t.state === "failed")) },
-				{ key: "running", label: "进行中", items: list.filter(isRunning) },
+				{ key: "running", label: "进行中", items: list.filter(t => isRunning(t) && !isIdle(t)) },
+				{ key: "idle", label: "空闲", items: list.filter(isIdle) },
 				{ key: "review", label: "待验收", items: list.filter(t => !t.resolved && t.state === "review_ready") },
 				{ key: "done", label: "已完成", items: list.filter(t => t.state === "done") },
 			].filter(g => g.items.length);
@@ -2454,18 +2461,84 @@ window.__ModuleLoader__.load({
 			const text = taskProgress(thread);
 			return text ? h("span", { className: "mp4-row-progress", title: "怎么算完成：已做到 " + text }, text) : null;
 		}
-		function ProjectTasks({ project, onOpen, activeId }) {
-			// One line per task, as Codex lists its chats: status icon, title, time; the state and summary show on hover and in 任务详情.
-			const row = t => h("button", { key: t.id, type: "button", className: "mp4-row mp4-row-line" + (activeId === t.id ? " mp4-row-on" : ""), title: [t.title, t.experience?.reason || taskPill(t)[0], t.summary].filter(Boolean).join("\n"), onClick: () => onOpen(t.id) },
-				h(StatusIcon, { status: taskStatus(t) }),
-				h("span", { className: "mp4-row-main" }, h("span", { className: "mp4-ell mp4-row-title" }, t.title),
-					taskNow(t) ? h("span", { className: "mp4-ell mp4-row-now" }, taskNow(t)) : null),
-				h(TaskProgress, { thread: t }),
-				h("span", { className: "mp4-time mp4-muted" }, t.updatedAt ? clock(t.updatedAt) : ""));
-			// Grouped by what each task needs, as Claude Projects groups its threads: yours to act on first, then running, then to accept.
+		/** How long ago, as Claude Projects writes it on a file card: 刚刚, 5分钟, 3小时, 1天, 2周, 3个月. */
+		function shortAgo(at, now = Date.now()) {
+			if (!at) return "";
+			const m = Math.max(0, now - at) / 60e3;
+			return m < 1 ? "刚刚" : m < 60 ? `${Math.floor(m)}分钟` : m < 1440 ? `${Math.floor(m / 60)}小时` : m < 1440 * 14 ? `${Math.floor(m / 1440)}天` : m < 1440 * 60 ? `${Math.floor(m / 10080)}周` : `${Math.floor(m / 43200)}个月`;
+		}
+		/** The newest outputs first, as Claude Projects' strip of recent files. */
+		const recentFiles = (files, n = 3) => [...(files || [])].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, n);
+		/** The file a task delivered last, from its attachments, as the project lists it now. */
+		function taskOutput(project, t) {
+			const files = project.files || [];
+			for (const a of [...(t.attachments || [])].reverse()) { const f = files.find(x => x.id === a.fileId); if (f) return f; }
+			return null;
+		}
+		const thumbText = new Map();
+		/** A small picture of a file: an image as itself, a text file's first lines, anything else its kind. */
+		function FileThumb({ project, file }) {
+			const isImage = isImagePath(file.path, file.mime), readable = !isImage && (file.mime.startsWith("text/") || file.mime === "application/json") && file.size <= 512 * 1024;
+			const id = file.id + ":" + file.revision, [text, setText] = useState(() => thumbText.get(id) ?? null);
+			useEffect(() => {
+				if (!readable || thumbText.has(id)) return;
+				let alive = true;
+				fetch(fileURL(project.id, file.id, file.revision), { credentials: "same-origin" }).then(r => r.ok ? r.text() : "").catch(() => "")
+					.then(t => { const head = t.split("\n").filter(l => l.trim()).slice(0, 14).map(l => l.replace(/^#+\s*|[*_`>]/g, "")).join("\n"); thumbText.set(id, head); if (alive) setText(head); });
+				return () => { alive = false; };
+			}, [id]);
+			const ext = (file.path.split(".").at(-1) || "").slice(0, 4).toUpperCase();
+			return h("span", { className: "mp4-thumb", "aria-hidden": true },
+				isImage ? h("img", { src: fileURL(project.id, file.id, file.revision), alt: "", loading: "lazy" })
+					: readable && text ? h("span", { className: "mp4-thumb-text" }, text)
+					: h("span", { className: "mp4-thumb-kind" }, ext || "FILE"));
+		}
+		/** Recent outputs as cards (preview, title, how long ago), then 查看全部, the way Claude Projects opens a project. */
+		function RecentFiles({ project, sessionId }) {
+			const files = recentFiles(project.files);
+			if (!files.length) return null;
+			const open = f => { if (!openDocTab(project.id, f) && sessionId) revealTabs(sessionId, ["mira-projects-project-files"]); };
+			return h("div", { className: "mp4-recent", role: "list", "aria-label": "最近的文件" },
+				files.map(f => h("button", { key: f.id, type: "button", role: "listitem", className: "mp4-fcard", title: f.path, onClick: () => open(f) },
+					h(FileThumb, { project, file: f }),
+					h("span", { className: "mp4-fcard-name mp4-ell" }, f.path.split("/").at(-1)),
+					h("span", { className: "mp4-fcard-time" }, shortAgo(f.at)))),
+				sessionId ? h("button", { type: "button", className: "mp4-fcard mp4-fcard-all", onClick: () => revealTabs(sessionId, ["mira-projects-project-files"]) },
+					h("span", { className: "mp4-thumb mp4-thumb-all", "aria-hidden": true }, h(Icon, { name: "folder", size: 16 })),
+					h("span", { className: "mp4-fcard-name" }, "查看全部"),
+					h("span", { className: "mp4-fcard-time" }, `${(project.files || []).length} 个文件`)) : null);
+		}
+		/** Which groups the owner folded, kept per browser; 已完成 starts folded. */
+		function useFolded() {
+			const [folded, setFolded] = useState(() => { try { return new Set(JSON.parse(readPref("folded-groups") || '["done"]')); } catch (_) { return new Set(["done"]); } });
+			const toggle = key => setFolded(old => { const next = new Set(old); next.has(key) ? next.delete(key) : next.add(key); writePref("folded-groups", JSON.stringify([...next])); return next; });
+			return [folded, toggle];
+		}
+		function ProjectTasks({ project, onOpen, activeId, sessionId }) {
+			const snap = useSnapshot(), computers = snap.computers || [], [folded, toggle] = useFolded();
+			// A row as Claude Projects draws a thread: status, title, the computer it runs on; where it stands; what it delivered, hung off a thin line.
+			const row = t => {
+				const out = taskOutput(project, t), line = taskNow(t) || t.summary || "", pc = t.computer ? computers.find(c => c.id === t.computer) : null;
+				return h("div", { key: t.id, className: "mp4-trow" + (activeId === t.id ? " mp4-trow-on" : "") },
+					h("button", { type: "button", className: "mp4-row mp4-row-line", title: [t.title, t.experience?.reason || taskPill(t)[0], t.summary].filter(Boolean).join("\n"), onClick: () => onOpen(t.id) },
+						h(StatusIcon, { status: isIdle(t) ? "queued" : taskStatus(t) }),
+						h("span", { className: "mp4-row-main" },
+							h("span", { className: "mp4-row-head" }, h("span", { className: "mp4-ell mp4-row-title" }, t.title),
+								t.computer ? h("span", { className: "mp4-row-pc", title: `在「${pc ? pc.name : "你的电脑"}」上做`, "aria-label": `在${pc ? pc.name : "你的电脑"}上做` }, h(Icon, { name: "monitor", size: 14 }), h("i", { className: "mp4-row-pc-dot" })) : null),
+							line ? h("span", { className: "mp4-ell mp4-row-now" }, line) : null),
+						h(TaskProgress, { thread: t }),
+						h("span", { className: "mp4-time mp4-muted" }, t.updatedAt ? shortAgo(t.updatedAt) : "")),
+					out ? h("button", { type: "button", className: "mp4-trow-out", title: out.path, onClick: () => { if (!openDocTab(project.id, out)) onOpen(t.id); } },
+						h(FileThumb, { project, file: out }), h("span", { className: "mp4-trow-out-text" }, h("b", { className: "mp4-ell" }, out.path.split("/").at(-1)), h("span", { className: "mp4-ell" }, [sizeLabel(out.size), shortAgo(out.at)].filter(Boolean).join(" · ")))) : null);
+			};
+			// Grouped by what each task needs, as Claude Projects groups its threads; each heading folds its group.
 			const groups = taskGroups(project.threads), archived = project.threads.filter(t => t.resolved && t.state !== "done");
 			return h("div", { className: "mp4-tgroups" },
-				groups.map(g => h(Section, { key: g.key, label: `${g.label} ${g.items.length}` }, g.items.map(row))),
+				h(RecentFiles, { project, sessionId }),
+				groups.map(g => h("section", { key: g.key, className: "mp4-tgroup" },
+					h("button", { type: "button", className: "mp4-tgroup-head", "aria-expanded": !folded.has(g.key), onClick: () => toggle(g.key) },
+						h("span", { className: "mp-sec-chev" + (folded.has(g.key) ? "" : " mp-sec-chev-on") }, h(Icon, { name: "chevron", size: 12 })), `${g.label} · ${g.items.length}`),
+					folded.has(g.key) ? null : g.items.map(row))),
 				groups.length + archived.length === 0 ? h(TasksEmpty) : null,
 				archived.length ? h("details", { className: "mp4-fold" }, h("summary", null, `已归档 ${archived.length}`), archived.map(row)) : null);
 		}
@@ -2536,7 +2609,23 @@ window.__ModuleLoader__.load({
 					h(TaskTimeline, { thread }),
 					delivered && checks.length ? h("details", { className: "mp4-setfold" }, h("summary", null, h("span", { className: "mp4-setline-k" }, "怎么算完成"), h("span", { className: "mp4-setline-v" }, `${done}/${checks.length}${done === checks.length ? "，都已完成" : ""}`)), h("div", { className: "mp4-checks" }, checkRows)) : null),
 				h(TaskRunner, { project, thread }),
-				thread.note ? h("details", { className: "mp4-fold" }, h("summary", null, "交代给执行者的要求"), h("p", { className: "mp4-says mp4-fold-body" }, thread.note)) : null);
+				thread.note ? h("details", { className: "mp4-fold" }, h("summary", null, "交代给执行者的要求"), h("p", { className: "mp4-says mp4-fold-body" }, thread.note)) : null,
+				h(TaskManage, { project, thread }));
+		}
+		/** The owner's own handles on a task, as Claude Projects keeps them on a thread: rename, archive, reopen. */
+		function TaskManage({ project, thread }) {
+			const [naming, setNaming] = useState(false), [name, setName] = useState(thread.title), [busy, setBusy] = useState(false), [error, setError] = useState(null);
+			const run = async body => { setBusy(true); setError(null); try { await act("updateThread", { projectId: project.id, threadId: thread.id, ...body }); setNaming(false); } catch (e) { setError(e.message); } finally { setBusy(false); } };
+			return h("div", { className: "mp4-task-manage" },
+				naming ? h("form", { className: "mp4-task-rename", onSubmit: e => { e.preventDefault(); if (name.trim() && name.trim() !== thread.title) run({ title: name.trim() }); else setNaming(false); } },
+					h("input", { className: "mp4-input", value: name, maxLength: 80, autoFocus: true, "aria-label": "任务名", disabled: busy, onChange: e => setName(e.target.value), onKeyDown: e => { if (e.key === "Escape") setNaming(false); } }),
+					h("button", { type: "submit", className: "mp4-sug mp4-sug-strong", disabled: busy || !name.trim() }, "保存"),
+					h("button", { type: "button", className: "mp4-mem-link", disabled: busy, onClick: () => setNaming(false) }, "取消"))
+					: h("span", { className: "mp4-task-manage-acts" },
+						h("button", { type: "button", className: "mp4-link-btn", disabled: busy, onClick: () => { setName(thread.title); setNaming(true); } }, "改名"),
+						thread.resolved && thread.state !== "done" ? h("button", { type: "button", className: "mp4-link-btn", disabled: busy, onClick: () => run({ resolved: false }) }, "重新打开")
+							: thread.resolved ? null : h("button", { type: "button", className: "mp4-link-btn", disabled: busy, onClick: () => run({ resolved: true }) }, "归档")),
+				error ? h("p", { className: "mp-error", role: "alert" }, error) : null);
 		}
 
 		/** What a state change means to the owner, by the state it moved to (the server's line names the mechanics). */
@@ -4106,7 +4195,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/** Tasks of the project on screen; a started task opens as its own Session, one not started yet shows its summary here. */
-		function TaskList({ project }) {
+		function TaskList({ project, sessionId }) {
 			const [peek, setPeek] = useState(null);
 			// Coming back from a task (or one of its sub-agents), its row is marked and brought into view.
 			const from = useRootSession(usePreviousSession()), box = useRef(null);
@@ -4118,9 +4207,9 @@ window.__ModuleLoader__.load({
 				h(TaskSummary, { project, thread }),
 				showsOutside(project, thread) ? h(OutsideTask, { key: thread.id, project, thread }) : h("p", { className: "mp4-muted" }, "还没开始执行"),
 				h("button", { type: "button", className: "mp4-link-btn", onClick: () => setPeek(null) }, "‹ 全部任务"));
-			return h("div", { ref: box, style: { display: "contents" } }, h(ProjectTasks, { project, onOpen: open, activeId: cameFrom }));
+			return h("div", { ref: box, style: { display: "contents" } }, h(ProjectTasks, { project, onOpen: open, activeId: cameFrom, sessionId }));
 		}
-		const ProjectTasksTab = projectTab(project => h(TaskList, { key: project.id, project }));
+		const ProjectTasksTab = projectTab((project, sessionId) => h(TaskList, { key: project.id, project, sessionId }));
 		const ProjectMemoryTab = projectTab(project => h(ProjectMemory, { project }));
 		const ProjectFilesTab = projectTab(project => h(SharedFiles, { key: project.id, project }));
 		const ProjectSettingsTab = projectTab((project, sessionId) => h(React.Fragment, null,
@@ -4318,14 +4407,14 @@ window.__ModuleLoader__.load({
 			};
 			const from = s => home && s.where !== "hub" ? `（来自「${(all.projects || []).find(p => p.id === s.where)?.name || "项目"}」）` : "";
 			return h("div", { ref: box, className: "mp4-dock-notes", role: "status" },
-				rows.slice(0, 3).map(({ item, kept }) => h("div", { key: item.id, className: "mp4-dock-note" },
+				rows.slice(0, 1).map(({ item, kept }) => h("div", { key: item.id, className: "mp4-dock-note" },
 					h("button", { type: "button", className: "mp4-dock-note-text", title: "点一下，在输入框里改正这条",
 						onClick: e => { if (!draftInto(e.currentTarget, kept ? `这条记忆不准确：「${item.text}」。正确的是：` : `这条不该去掉：「${item.text}」。`)) setError("没找到输入框"); } },
 						kept ? `已生成记忆：${item.text}${item.source.replacedText ? `（替换「${item.source.replacedText}」）` : ""}${from(item.source)}`
 							: `${item.forgottenWhy === "merged" ? "已合并重复记忆" : "已移除过时记忆"}：${item.text}`),
 					h("button", { type: "button", className: "mp4-dock-x", disabled: busy, title: kept ? "撤销" : "恢复", "aria-label": kept ? `撤销这条记忆：${item.text}` : `恢复这条：${item.text}`,
 						onClick: () => call(kept ? "aboutUndo" : "aboutRestore", { itemId: item.id }) }, h(Icon, { name: "close", size: 12 })))),
-				rows.length > 3 ? h("div", { className: "mp4-dock-note mp4-muted" }, `还有 ${rows.length - 3} 条`) : null,
+				rows.length > 1 ? h("div", { className: "mp4-dock-note mp4-muted" }, `还有 ${rows.length - 1} 条，在「记忆」里看`) : null,
 				error ? h("span", { className: "mp-error", role: "alert" }, error) : null);
 		}
 
@@ -4788,8 +4877,35 @@ window.__ModuleLoader__.load({
 			focus(10);
 		}
 
+		/**
+		 * 2026-12-11: the drawn characters (lib/look-art.js on the server, made with an image model). A look wears one when its
+		 * colour, body and accessory are a template's or the owner's orange block with headphones; any other look keeps its pixels.
+		 */
+		const LOOK_ART = [
+			{ key: "sprout", color: "yellow", shape: "mochi", accessory: "sprout" }, { key: "owl", color: "purple", shape: "round", accessory: "glasses" },
+			{ key: "spark", color: "orange", shape: "mochi", accessory: "antenna" }, { key: "tidy", color: "teal", shape: "block", accessory: "cap" },
+			{ key: "calm", color: "blue", shape: "round", accessory: "headphones" }, { key: "bow", color: "pink", shape: "mochi", accessory: "bow" },
+			{ key: "orange-block-headphones", color: "orange", shape: "block", accessory: "headphones" },
+		];
+		/** The drawn character a look wears, or null for the pixel figure. */
+		function lookArtKey(look) {
+			const L = { ...LOOK_DEFAULT, ...(look || {}) }, hit = LOOK_ART.find(a => a.color === L.color && a.shape === L.shape && a.accessory === L.accessory);
+			return hit ? hit.key : null;
+		}
+		/** Faces by either vocabulary (the pixel faces, the scene states) to the drawn states, and back to the pixel faces. */
+		const ART_STATE = { ask: "neutral", neutral: "neutral", look: "working", working: "working", happy: "done", done: "done", waiting: "waiting", sleep: "idle", sleeping: "idle", idle: "idle", error: "error" };
+		const PIXEL_FACE = { neutral: "ask", working: "look", done: "happy", waiting: "ask", idle: "sleep", error: "ask" };
+		/** The art's address at the smallest size that is still sharp on a 2× screen. */
+		function lookArtSrc(key, face, size) {
+			const px = [32, 64, 128, 256].find(s => s >= size * 2) || 256;
+			return `api/mira-projects/look-art?name=${key}-${ART_STATE[face] || "neutral"}-${px}`;
+		}
+		const brokenArt = new Set();
 		function MiraPortrait({ size = 20, look, face = "ask" }) {
-			const personal = usePersonal(), L = look || personal.look || null;
+			const personal = usePersonal(), L = look || personal.look || null, key = lookArtKey(L), [, redraw] = useState(0);
+			if (key && !brokenArt.has(key)) return h("img", { className: "mp4-portrait mp4-portrait-art", src: lookArtSrc(key, face, size), width: size, height: size, alt: "", "aria-hidden": true, draggable: false,
+				onError: () => { brokenArt.add(key); redraw(n => n + 1); } });
+			face = PIXEL_FACE[ART_STATE[face]] || face;
 			return h("svg", { viewBox: "0 0 14 12", width: size, height: Math.round(size * 12 / 14), shapeRendering: "crispEdges", "aria-hidden": true, className: "mp4-portrait" },
 				lookPortrait(L, face).map(([x, y, w, c]) => h("rect", { key: x + "-" + y, x, y, width: w + 0.02, height: 1.02, fill: c })));
 		}
@@ -4864,6 +4980,9 @@ window.__ModuleLoader__.load({
 					h("div", { className: "mp4-studio-main" },
 						h("div", { className: "mp4-studio-stage" },
 							h(MiraPortrait, { look: draft, size: 112 }),
+							// A drawn character shows how it looks while it works, finishes, waits on you or hits a problem.
+							lookArtKey(draft) ? h("div", { className: "mp4-studio-states" }, [["idle", "歇着"], ["working", "干活"], ["done", "做完"], ["waiting", "等你"], ["error", "出错"]].map(([face, label]) =>
+								h("span", { key: face, title: label }, h(MiraPortrait, { look: draft, size: 28, face })))) : null,
 							h("input", { className: "mp4-studio-name", value: draft.name, maxLength: 12, placeholder: "名字", onChange: e => setDraft(d => ({ ...d, name: e.target.value })), "aria-label": "助理的名字" }),
 							draft.traits.length ? h("span", { className: "mp4-muted" }, draft.traits.join("、")) : null),
 						steps[step]),
@@ -5435,6 +5554,8 @@ html[data-theme="dark"],html.dark{--rx-gray-1:#111111;--rx-gray-2:#191919;--rx-g
 .mp4-status-row{display:flex;align-items:center;gap:8px;min-width:0;line-height:24px}.mp4-status-head{flex:none;font-weight:500;color:var(--mp4-fg)}.mp4-status-next{padding-left:24px}.mp4-status-who{flex:none;color:var(--mp4-fg)}
 .mp4-shot-q{flex:none;margin-right:4px}.mp4-shot-alt{all:unset;box-sizing:border-box;cursor:pointer;min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px;height:22px;line-height:24px;border:.5px solid var(--mp4-hair2);border-radius:8px;color:var(--mp4-fg);background:var(--mp4-bg);transition:background 250ms ease-out}.mp4-shot-alt:hover{background:var(--mp4-hover)}.mp4-shot-alt:focus-visible{outline:2px solid var(--mp4-fg3);outline-offset:1px}.mp4-dock-note .mp4-dock-x{margin-left:auto}.mp4-dock-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mp4-dock-note .mp4-mem-link{flex:none}
 .mp4-dock-sugs{padding:12px max(var(--dsh-composer-side-clearance,16px),calc((100% - var(--dsh-composer-card-max-width,712px))/2)) 8px;background:linear-gradient(to bottom,transparent,var(--mp4-bg) 12px)}
+/* 2026-12-11: one row that scrolls sideways, so the suggestions never stack four high over the last reply */
+.mp4-sugs.mp4-dock-sugs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}.mp4-dock-sugs::-webkit-scrollbar{display:none}.mp4-dock-sugs .mp4-sug{flex:none;white-space:nowrap}
 .mp4-dock-sugs .mp4-sug{background:var(--mp4-bg)}.mp4-dock-sugs .mp4-sug:hover{background:linear-gradient(var(--mp4-hover),var(--mp4-hover)),var(--mp4-bg)}
 .mp4-sug{all:unset;box-sizing:border-box;cursor:pointer;font-size:14px;line-height:24px;padding:4px 12px;border-radius:var(--mp4-r-ctl);border:.5px solid var(--mp4-hair2);color:var(--mp4-fg)}.mp4-sug:hover{background:var(--mp4-hover)}.mp4-sug:disabled{opacity:.5;cursor:default}.mp4-sug-on{border-color:var(--mp4-fg2);background:var(--mp4-fill);font-weight:500}
 .mp4-link-btn{all:unset;cursor:pointer;font-size:14px;color:var(--mp4-fg2);padding:4px 0;align-self:flex-start;line-height:24px}.mp4-link-btn:hover{color:var(--mp4-fg);text-decoration:underline}
@@ -5657,6 +5778,7 @@ button.mp4-dock-note-text{all:unset;box-sizing:border-box;cursor:pointer;min-wid
 .mp4-swatches{display:flex;flex-wrap:wrap;gap:8px}.mp4-swatch{all:unset;box-sizing:border-box;cursor:pointer;width:24px;height:24px;border-radius:50%;box-shadow:0 0 0 .5px rgba(0,0,0,.12);transition:box-shadow 250ms ease-out}.mp4-swatch-on{box-shadow:0 0 0 2px var(--rx-gray-1,#fff),0 0 0 3.5px currentColor}.mp4-swatch:focus-visible{outline:2px solid var(--rx-gray-8);outline-offset:3px}
 .mp4-entry-dot{display:inline-grid;place-items:center;flex:none}
 .mp4-head-avatar{display:inline-flex;align-items:center;margin-right:8px}.mp4-portrait{display:block;flex:none}
+.mp4-portrait-art{object-fit:contain;user-select:none}.mp4-studio-states{display:flex;gap:4px;justify-content:center}.mp4-studio-states>span{display:inline-flex;border-radius:4px}
 /* A task link opens the task here, not a web page: no globe in front of it. */
 a[href^="https://task.local/"]>svg:first-child{display:none}
 /* DESIGN.md: one set of tokens and components for 待你决定, 时间线 and 项目与任务 (direction 2: white, hairline cards). Lines and hover are mixed from the text colour, so dark mode follows by itself. */
@@ -5883,6 +6005,24 @@ div:has(> [data-slot="sidebar.right.tab.guide.entry"] [data-mira-guide-skip]){di
 .mp4-row.mp4-row-line{display:flex;align-items:center;gap:8px;min-height:32px;padding:8px 8px;border-radius:8px}.mp4-row-line .mp4-row-title{flex:1;min-width:0;font-size:14px;line-height:24px;font-weight:400;color:var(--mp4-fg)}.mp4-row-line .mp4-time{flex:none;font-size:14px;line-height:24px}.mp4-row-line.mp4-row-on{background:var(--rx-gray-3)}.mp4-row-line .mp4-row-main{flex:1;min-width:0;display:flex;flex-direction:column}.mp4-row-line .mp4-row-main .mp4-row-title{flex:none}.mp4-row-line .mp4-row-now{font-size:14px;line-height:24px;color:var(--rx-gray-11)}.mp4-row.mp4-row-line:has(.mp4-row-now){align-items:flex-start}
 [data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:has(~ [data-chat-flow-kind="turn-tail"]):not(:has(.mp4-turnposts)){opacity:0;transition:opacity 150ms ease-out}[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="turn-tail"]:has(~ [data-chat-flow-kind="turn-tail"]):not(:has(.mp4-turnposts)){max-height:0;margin-top:0!important;overflow:hidden;transition:opacity 150ms ease-out,max-height 150ms ease-out,margin-top 150ms ease-out}[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="assistant-step"]:hover + [data-chat-flow-kind="turn-tail"]:not(:has(.mp4-turnposts)),[data-chat-flow]:has(.mp4-trig) [data-chat-flow-kind="turn-tail"]:not(:has(.mp4-turnposts)):is(:hover,:focus-within){max-height:48px;margin-top:12px!important}[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="assistant-step"]:hover + [data-chat-flow-kind="turn-tail"],[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:hover,[data-chat-flow]:has(.mp4-trig,.mp4-turnposts) [data-chat-flow-kind="turn-tail"]:focus-within{opacity:1}.mp4-row-progress{flex:none;font-size:14px;line-height:24px;padding:0 8px;border-radius:8px;background:var(--rx-gray-3);color:var(--rx-gray-11);font-variant-numeric:tabular-nums}
 .mp4-tgroups{display:flex;flex-direction:column;gap:16px}.mp4-tgroups .mp4-sec{gap:0}.mp4-tgroups .mp4-sec>.mp4-k{margin:0 0 4px;padding:0 8px;font-size:14px;line-height:24px;font-weight:500;color:var(--rx-gray-11)}
+/* 2026-12-11 Claude Projects layout: recent files strip, foldable groups 「空闲 · 2」, rows with computer mark, summary and output thumbnail on a thin tree line */
+.mp4-recent{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 8px}
+.mp4-fcard{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px;border-radius:12px;border:1px solid var(--rx-gray-4);background:var(--mp4-bg)}.mp4-fcard:hover{border-color:var(--rx-gray-6);background:var(--rx-gray-2)}.mp4-fcard:focus-visible{outline:2px solid var(--mp4-fg3);outline-offset:2px}
+.mp4-fcard-name{font-size:14px;line-height:24px;color:var(--mp4-fg);min-width:0}.mp4-fcard-time{font-size:14px;line-height:24px;color:var(--rx-gray-10)}
+.mp4-thumb{position:relative;display:block;overflow:hidden;height:72px;border-radius:8px;background:var(--rx-gray-2);border:1px solid var(--rx-gray-3)}.mp4-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.mp4-thumb-text{position:absolute;left:8px;top:4px;width:calc(200% - 32px);font-size:14px;line-height:24px;color:var(--rx-gray-11);white-space:pre-wrap;word-break:break-all;transform:scale(.5);transform-origin:0 0;pointer-events:none}
+.mp4-thumb-kind{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;line-height:24px;font-weight:600;color:var(--rx-gray-9);letter-spacing:.04em}
+.mp4-thumb-all{display:flex;align-items:center;justify-content:center;color:var(--rx-gray-10);background:var(--rx-gray-1);border-style:dashed}
+.mp4-tgroup{display:flex;flex-direction:column}
+.mp4-tgroup-head{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:8px;font-size:14px;line-height:24px;font-weight:500;color:var(--rx-gray-11)}.mp4-tgroup-head:hover{background:var(--mp4-hover)}.mp4-tgroup-head:focus-visible{outline:2px solid var(--mp4-fg3)}
+.mp4-trow{display:flex;flex-direction:column;border-radius:8px}.mp4-trow-on>.mp4-row{background:var(--rx-gray-3)}
+.mp4-row-head{display:flex;align-items:center;gap:8px;min-width:0}.mp4-row-head .mp4-row-title{flex:0 1 auto}
+.mp4-row-pc{position:relative;flex:none;display:inline-flex;color:var(--rx-gray-10)}.mp4-row-pc-dot{position:absolute;right:-4px;top:-4px;width:8px;height:8px;border-radius:999px;background:#f76b15;box-shadow:0 0 0 2px var(--mp4-bg)}
+.mp4-trow-out{all:unset;box-sizing:border-box;cursor:pointer;position:relative;display:flex;align-items:center;gap:8px;margin:0 8px 8px 36px;padding:4px 12px 4px 4px;align-self:flex-start;max-width:min(400px,calc(100% - 44px));border-radius:12px;border:1px solid var(--rx-gray-4);background:var(--mp4-bg)}.mp4-trow-out:hover{border-color:var(--rx-gray-6);background:var(--rx-gray-2)}.mp4-trow-out:focus-visible{outline:2px solid var(--mp4-fg3)}
+.mp4-trow-out::before{content:"";position:absolute;left:-20px;top:-12px;width:16px;height:32px;border-left:1px solid var(--rx-gray-6);border-bottom:1px solid var(--rx-gray-6);border-bottom-left-radius:8px}
+.mp4-trow-out .mp4-thumb{flex:none;width:64px;height:48px}.mp4-trow-out .mp4-thumb-text{width:calc(200% - 8px)}
+.mp4-trow-out-text{display:flex;flex-direction:column;min-width:0}.mp4-trow-out-text b{font-size:14px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-trow-out-text span{font-size:14px;line-height:24px;color:var(--rx-gray-10)}
+.mp4-task-manage{display:flex;flex-direction:column;gap:4px;padding:8px 0}.mp4-task-manage-acts{display:flex;gap:16px}.mp4-task-rename{display:flex;gap:8px;align-items:center}.mp4-task-rename .mp4-input{flex:1;min-width:0}
 .mp4-empty{display:flex;flex-direction:column;align-items:center;gap:4px;margin:48px auto 0;max-width:280px;text-align:center}.mp4-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;margin-bottom:8px;border-radius:12px;background:var(--rx-gray-3);color:var(--rx-gray-11)}.mp4-empty-title{margin:0;font-size:16px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-empty-body{margin:0;font-size:14px;line-height:24px;color:var(--rx-gray-11)}
 .mp-retention-dialog .mp-handoff-form>label{margin:0;padding:12px 16px;border:.5px solid var(--rx-gray-6);background:var(--rx-gray-1)}.mp-retention-dialog .mp-handoff-form>label+label{margin-top:-16px;border-top-width:0}.mp-retention-dialog .mp-handoff-form>label:first-of-type{border-radius:12px 12px 0 0}.mp-retention-dialog .mp-handoff-form>label:last-of-type{border-radius:0 0 12px 12px}.mp-retention-dialog .mp-handoff-form>label:first-of-type:last-of-type{border-radius:12px}
 .mp4-seg{flex:none;display:inline-flex;gap:4px;padding:4px;border-radius:8px;background:var(--rx-gray-3)}.mp4-seg>button{all:unset;cursor:pointer;padding:4px 12px;border-radius:8px;font-size:14px;line-height:24px;color:var(--mp4-fg3)}.mp4-seg>button.mp4-seg-on{background:var(--rx-gray-1,#fff);color:var(--mp4-fg);font-weight:500;box-shadow:0 0 0 .5px var(--rx-gray-6)}.mp4-seg>button:disabled{opacity:.45;cursor:default}.mp4-seg>button:focus-visible{outline:2px solid var(--rx-blue-9);outline-offset:1px}
@@ -6113,7 +6253,7 @@ div:has(> [data-slot="sidebar.right.tab.guide.entry"] [data-mira-guide-skip]){di
 		exports.executionRows = executionRows;
 		exports.livePosts = livePosts; exports.turnPosts = turnPosts; exports.readView = readView; exports.rememberSnapshot = rememberSnapshot; exports.heldView = heldView; exports.taskGroups = taskGroups; exports.taskProgress = taskProgress; exports.taskStatusLine = taskStatusLine; exports.taskNow = taskNow;
 		exports.skillDiff = skillDiff; exports.kanbanLine = kanbanLine; exports.STATUS_LOOK = STATUS_LOOK; exports.bannerOf = bannerOf; exports.timelineRows = timelineRows; exports.deliveredFiles = deliveredFiles; exports.sizeLabel = sizeLabel;
-		exports.mentionCandidates = mentionCandidates; exports.deliveryOrder = deliveryOrder; exports.titledOnly = titledOnly; exports.mentionClipboard = mentionClipboard; exports.mentionText = mentionText; exports.mentionNames = mentionNames; exports.mentionRule = mentionRule; exports.iconSpec = iconSpec; exports.modelName = modelName; exports.executorOf = executorOf; exports.shownName = shownName; exports.isProjectExecutor = isProjectExecutor; exports.taskStatus = taskStatus; exports.projectLook = projectLook; exports.layoutTimeline = layoutTimeline; exports.readWake = readWake; exports.wakeMessages = wakeMessages; exports.typedInSession = typedInSession; exports.workspaceScene = workspaceScene; exports.inboxItems = inboxItems; exports.miraScene = miraScene; exports.sceneShift = sceneShift; exports.isTemplate = isTemplate; exports.lookCells = lookCells; exports.lookPortrait = lookPortrait; exports.bestTemplate = bestTemplate; exports.hotkeyFrom = hotkeyFrom; exports.hotkeyMatches = hotkeyMatches; exports.hotkeyLabel = hotkeyLabel; exports.LOOK_TEMPLATES = LOOK_TEMPLATES; exports.LINE_BODIES = LINE_BODIES; exports.LINE_ACCESSORIES = LINE_ACCESSORIES; exports.ICONS = ICONS; exports.PROJECT_TINTS = PROJECT_TINTS; exports.PROJECT_ICON_NAMES = PROJECT_ICON_NAMES; exports.PROJECT_ICON_SHAPES = PROJECT_ICON_SHAPES;
+		exports.mentionCandidates = mentionCandidates; exports.deliveryOrder = deliveryOrder; exports.titledOnly = titledOnly; exports.mentionClipboard = mentionClipboard; exports.mentionText = mentionText; exports.mentionNames = mentionNames; exports.mentionRule = mentionRule; exports.iconSpec = iconSpec; exports.modelName = modelName; exports.executorOf = executorOf; exports.shownName = shownName; exports.isProjectExecutor = isProjectExecutor; exports.taskStatus = taskStatus; exports.projectLook = projectLook; exports.layoutTimeline = layoutTimeline; exports.readWake = readWake; exports.wakeMessages = wakeMessages; exports.typedInSession = typedInSession; exports.workspaceScene = workspaceScene; exports.inboxItems = inboxItems; exports.miraScene = miraScene; exports.sceneShift = sceneShift; exports.isTemplate = isTemplate; exports.lookCells = lookCells; exports.lookPortrait = lookPortrait; exports.lookArtKey = lookArtKey; exports.shortAgo = shortAgo; exports.recentFiles = recentFiles; exports.taskOutput = taskOutput; exports.isIdle = isIdle; exports.lookArtSrc = lookArtSrc; exports.LOOK_ART = LOOK_ART; exports.bestTemplate = bestTemplate; exports.hotkeyFrom = hotkeyFrom; exports.hotkeyMatches = hotkeyMatches; exports.hotkeyLabel = hotkeyLabel; exports.LOOK_TEMPLATES = LOOK_TEMPLATES; exports.LINE_BODIES = LINE_BODIES; exports.LINE_ACCESSORIES = LINE_ACCESSORIES; exports.ICONS = ICONS; exports.PROJECT_TINTS = PROJECT_TINTS; exports.PROJECT_ICON_NAMES = PROJECT_ICON_NAMES; exports.PROJECT_ICON_SHAPES = PROJECT_ICON_SHAPES;
 		exports.createRevisionFeed = createRevisionFeed;
 		exports.pickAsk = pickAsk; exports.inboxProjects = inboxProjects; exports.inboxNotes = inboxNotes; exports.noteAsks = noteAsks; exports.suggestionsFor = suggestionsFor; exports.panelFits = panelFits;
 		return module.exports;

@@ -20,6 +20,7 @@ import { sessionHistory, taskExperience } from './task-experience.js'
 import { runtimeView } from './external-runtime.js'
 import { placeOf } from './computers.js'
 import { agentProfile } from './agent-profile.js'
+import { LOOK_ART_PATH, lookArt } from './look-art.js'
 
 export const STATE_PATH = '/api/mira-projects/state'
 export const ACTION_PATH = '/api/mira-projects/action'
@@ -361,6 +362,14 @@ export function registerRoutes(ctx, { store, driver, actions, mira, hub, gitlab,
         'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.path.split('/').at(-1)),
         'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "sandbox; default-src 'none'" } })
     } catch (error) { return json({ error: String(error?.message ?? error) }, 400) }
+  } })
+  // The assistant's character art (look-art.js): fixed files, so the browser may keep them for a week.
+  const disposeLookArt = ctx.connection.fetch.register({ path: LOOK_ART_PATH, methods: ['GET'], requestBody: 'buffered', fetch: async request => {
+    try {
+      const bytes = lookArt(new URL(request.url).searchParams.get('name'))
+      if (!bytes) return json({ error: '没有这张图' }, 404)
+      return new Response(bytes, { headers: { 'content-type': 'image/webp', 'content-length': String(bytes.length), 'cache-control': 'private, max-age=604800', 'x-content-type-options': 'nosniff' } })
+    } catch { return json({ error: '图读不出来' }, 404) }
   } })
   // One assistant's profile for the 助理 page: wake rules, the instructions it reads, model and harness, the strategy.
   const disposeAgent = ctx.connection.fetch.register({ path: AGENT_PATH, methods: ['GET'], requestBody: 'buffered', fetch: async request => {
@@ -743,6 +752,6 @@ export function registerRoutes(ctx, { store, driver, actions, mira, hub, gitlab,
     unsubscribe()
     unsubscribeHub?.()
     wakeAll()
-    await Promise.all([disposeRevision(), disposeState(), disposeAction(), disposeDock(), disposeToday(), disposeTodayView(), disposeModels(), disposeAgent(), disposeFile(), disposePersonal(), disposeSource(), disposeObservations(), disposeObservationImage(), disposeShotImage(), disposeWorkers(), disposeWorkersView(), disposeDiary()])
+    await Promise.all([disposeRevision(), disposeState(), disposeAction(), disposeDock(), disposeToday(), disposeTodayView(), disposeModels(), disposeAgent(), disposeFile(), disposePersonal(), disposeSource(), disposeObservations(), disposeObservationImage(), disposeShotImage(), disposeWorkers(), disposeWorkersView(), disposeDiary(), disposeLookArt()])
   }
 }
