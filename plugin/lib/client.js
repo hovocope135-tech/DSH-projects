@@ -2023,7 +2023,7 @@ window.__ModuleLoader__.load({
 		 * 排队 dashed grey, 进行中 half blue, 待拍板 yellow with a pause, 待验收 three-quarters yellow, 失败 red with a bar,
 		 * 已完成 solid green with a check, 已归档 grey with a cross.
 		 */
-		const STATUS_LOOK = { queued: ["排队中", "#8d8d8d"], working: ["进行中", "#0090ff"], decision: ["待拍板", "#eab308"], review: ["待验收", "#eab308"], failed: ["失败", "#e5484d"], done: ["已完成", "#30a46c"], archived: ["已归档", "#8d8d8d"], note: ["提醒", "#8d8d8d"] };
+		const STATUS_LOOK = { queued: ["排队中", "#8d8d8d"], working: ["进行中", "#0090ff"], decision: ["待拍板", "#eab308"], review: ["待验收", "#eab308"], failed: ["失败", "#e5484d"], done: ["已完成", "#30a46c"], archived: ["已归档", "#8d8d8d"], note: ["提醒", "#8d8d8d"], idle: ["空闲", "#8d8d8d"] };
 		function taskStatus(t) {
 			if (!t) return "queued";
 			if (t.state === "done") return "done";
@@ -2038,6 +2038,7 @@ window.__ModuleLoader__.load({
 			const [label, color] = STATUS_LOOK[status] || STATUS_LOOK.queued;
 			const ring = extra => h("circle", { key: "ring", cx: 7, cy: 7, r: 5.6, fill: "none", stroke: color, strokeWidth: 1.5, ...extra });
 			const inner = status === "queued" ? [ring({ strokeDasharray: "1.8 1.6" })]
+				: status === "idle" ? [ring({ strokeDasharray: "0 2.93", strokeLinecap: "round", strokeWidth: 1.6 })]
 				: status === "working" ? [ring(), h("path", { key: "fill", d: "M7 3.6A3.4 3.4 0 0 1 7 10.4Z", fill: color })]
 				: status === "review" ? [ring(), h("path", { key: "fill", d: "M7 7V3.6A3.4 3.4 0 1 1 3.6 7Z", fill: color })]
 				: status === "decision" ? [ring(), h("rect", { key: "a", x: 5, y: 4.6, width: 1.4, height: 4.8, rx: 0.4, fill: color }), h("rect", { key: "b", x: 7.6, y: 4.6, width: 1.4, height: 4.8, rx: 0.4, fill: color })]
@@ -2501,12 +2502,8 @@ window.__ModuleLoader__.load({
 			return h("div", { className: "mp4-recent", role: "list", "aria-label": "最近的文件" },
 				files.map(f => h("button", { key: f.id, type: "button", role: "listitem", className: "mp4-fcard", title: f.path, onClick: () => open(f) },
 					h(FileThumb, { project, file: f }),
-					h("span", { className: "mp4-fcard-name mp4-ell" }, f.path.split("/").at(-1)),
-					h("span", { className: "mp4-fcard-time" }, shortAgo(f.at)))),
-				sessionId ? h("button", { type: "button", className: "mp4-fcard mp4-fcard-all", onClick: () => revealTabs(sessionId, ["mira-projects-project-files"]) },
-					h("span", { className: "mp4-thumb mp4-thumb-all", "aria-hidden": true }, h(Icon, { name: "folder", size: 16 })),
-					h("span", { className: "mp4-fcard-name" }, "查看全部"),
-					h("span", { className: "mp4-fcard-time" }, `${(project.files || []).length} 个文件`)) : null);
+					h("span", { className: "mp4-fcard-foot" }, h("span", { className: "mp4-fcard-name mp4-ell" }, f.path.split("/").at(-1)), h("span", { className: "mp4-fcard-time" }, shortAgo(f.at))))),
+				sessionId ? h("button", { type: "button", className: "mp4-fcard mp4-fcard-all", title: `${(project.files || []).length} 个文件`, onClick: () => revealTabs(sessionId, ["mira-projects-project-files"]) }, "查看全部") : null);
 		}
 		/** Which groups the owner folded, kept per browser; 已完成 starts folded. */
 		function useFolded() {
@@ -2521,15 +2518,15 @@ window.__ModuleLoader__.load({
 				const out = taskOutput(project, t), line = taskNow(t) || t.summary || "", pc = t.computer ? computers.find(c => c.id === t.computer) : null;
 				return h("div", { key: t.id, className: "mp4-trow" + (activeId === t.id ? " mp4-trow-on" : "") },
 					h("button", { type: "button", className: "mp4-row mp4-row-line", title: [t.title, t.experience?.reason || taskPill(t)[0], t.summary].filter(Boolean).join("\n"), onClick: () => onOpen(t.id) },
-						h(StatusIcon, { status: isIdle(t) ? "queued" : taskStatus(t) }),
+						h(StatusIcon, { status: isIdle(t) ? "idle" : taskStatus(t) }),
 						h("span", { className: "mp4-row-main" },
 							h("span", { className: "mp4-row-head" }, h("span", { className: "mp4-ell mp4-row-title" }, t.title),
 								t.computer ? h("span", { className: "mp4-row-pc", title: `在「${pc ? pc.name : "你的电脑"}」上做`, "aria-label": `在${pc ? pc.name : "你的电脑"}上做` }, h(Icon, { name: "monitor", size: 14 }), h("i", { className: "mp4-row-pc-dot" })) : null),
 							line ? h("span", { className: "mp4-ell mp4-row-now" }, line) : null),
 						h(TaskProgress, { thread: t }),
 						h("span", { className: "mp4-time mp4-muted" }, t.updatedAt ? shortAgo(t.updatedAt) : "")),
-					out ? h("button", { type: "button", className: "mp4-trow-out", title: out.path, onClick: () => { if (!openDocTab(project.id, out)) onOpen(t.id); } },
-						h(FileThumb, { project, file: out }), h("span", { className: "mp4-trow-out-text" }, h("b", { className: "mp4-ell" }, out.path.split("/").at(-1)), h("span", { className: "mp4-ell" }, [sizeLabel(out.size), shortAgo(out.at)].filter(Boolean).join(" · ")))) : null);
+					out ? h("button", { type: "button", className: "mp4-trow-out", title: [out.path.split("/").at(-1), sizeLabel(out.size), shortAgo(out.at)].filter(Boolean).join(" · "), "aria-label": "打开 " + out.path.split("/").at(-1), onClick: () => { if (!openDocTab(project.id, out)) onOpen(t.id); } },
+						h(FileThumb, { project, file: out })) : null);
 			};
 			// Grouped by what each task needs, as Claude Projects groups its threads; each heading folds its group.
 			const groups = taskGroups(project.threads), archived = project.threads.filter(t => t.resolved && t.state !== "done");
@@ -2537,7 +2534,7 @@ window.__ModuleLoader__.load({
 				h(RecentFiles, { project, sessionId }),
 				groups.map(g => h("section", { key: g.key, className: "mp4-tgroup" },
 					h("button", { type: "button", className: "mp4-tgroup-head", "aria-expanded": !folded.has(g.key), onClick: () => toggle(g.key) },
-						h("span", { className: "mp-sec-chev" + (folded.has(g.key) ? "" : " mp-sec-chev-on") }, h(Icon, { name: "chevron", size: 12 })), `${g.label} · ${g.items.length}`),
+						`${g.label} · ${g.items.length}`, h("span", { className: "mp-sec-chev" + (folded.has(g.key) ? "" : " mp-sec-chev-on") }, h(Icon, { name: "chevron", size: 12 }))),
 					folded.has(g.key) ? null : g.items.map(row))),
 				groups.length + archived.length === 0 ? h(TasksEmpty) : null,
 				archived.length ? h("details", { className: "mp4-fold" }, h("summary", null, `已归档 ${archived.length}`), archived.map(row)) : null);
@@ -5997,21 +5994,21 @@ div:has(> [data-slot="sidebar.right.tab.guide.entry"] [data-mira-guide-skip]){di
 /* 2026-12-11 Claude Projects' structure in DSH's own look: DSH's label, border, hover and state tokens (they follow its light and dark themes), DSH's radii, no colour of our own */
 .mp4-tabpane .mp4-tgroups{--mp4-fg:var(--dsw-alias-label-primary,var(--rx-gray-12));--mp4-fg2:var(--dsw-alias-label-secondary,var(--rx-gray-11));--mp4-fg3:var(--dsw-alias-label-tertiary,var(--rx-gray-10));--mp4-hover:var(--dsw-alias-interactive-bg-hover,var(--mp4-t-hover));--mp4-on:var(--dsw-alias-interactive-bg-active,rgba(38,49,72,.1));--mp4-hair:var(--dsw-alias-border-l1,var(--mp4-t-line));--mp4-hair2:var(--dsw-alias-border-l2,var(--mp4-t-border))}
 .mp4-recent{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 8px}
-.mp4-fcard{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px;border-radius:var(--dsw-radius-md,12px);border:1px solid var(--mp4-hair2);background:var(--dsw-alias-bg-layer-1,var(--mp4-bg))}.mp4-fcard:hover{background:var(--mp4-hover)}.mp4-fcard:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px}
-.mp4-fcard-name{font-size:14px;line-height:24px;color:var(--mp4-fg);min-width:0}.mp4-fcard-time{font-size:14px;line-height:24px;color:var(--mp4-fg3)}
+.mp4-fcard{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;min-width:0;overflow:hidden;border-radius:var(--dsw-radius-md,12px);border:1px solid var(--mp4-hair2);background:var(--dsw-alias-bg-layer-1,var(--mp4-bg))}.mp4-fcard:hover{background:var(--mp4-hover)}.mp4-fcard:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px}
+.mp4-fcard-foot{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 12px 8px}.mp4-fcard-name{flex:1;font-size:14px;line-height:24px;color:var(--mp4-fg);min-width:0}.mp4-fcard-time{flex:none;font-size:14px;line-height:24px;color:var(--mp4-fg3)}
+.mp4-fcard>.mp4-thumb{height:80px;margin:8px 8px 0;border-radius:var(--dsw-radius-sm,8px) var(--dsw-radius-sm,8px) 0 0;border-bottom:0}
+.mp4-fcard-all{align-items:center;justify-content:center;min-height:120px;font-size:14px;line-height:24px;color:var(--mp4-fg2)}
 .mp4-thumb{position:relative;display:block;overflow:hidden;height:72px;border-radius:var(--dsw-radius-sm,8px);background:var(--mp4-hover);border:1px solid var(--mp4-hair)}.mp4-thumb img{display:block;width:100%;height:100%;object-fit:cover}
 .mp4-thumb-text{position:absolute;left:8px;top:4px;width:calc(200% - 32px);font-size:14px;line-height:24px;color:var(--mp4-fg2);white-space:pre-wrap;word-break:break-all;transform:scale(.5);transform-origin:0 0;pointer-events:none}
 .mp4-thumb-kind{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--dsh-font-family-code-default,monospace);font-size:14px;line-height:24px;color:var(--mp4-fg3)}
-.mp4-thumb-all{display:flex;align-items:center;justify-content:center;color:var(--mp4-fg3);background:transparent;border-style:dashed;border-color:var(--mp4-hair2)}
 .mp4-tgroup{display:flex;flex-direction:column}
 .mp4-tgroup-head{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:4px;padding:4px 8px;border-radius:var(--dsw-radius-sm,8px);font-size:14px;line-height:24px;color:var(--mp4-fg3)}.mp4-tgroup-head:hover{background:var(--mp4-hover);color:var(--mp4-fg2)}.mp4-tgroup-head:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6)}
 .mp4-trow{display:flex;flex-direction:column;border-radius:var(--dsw-radius-sm,8px)}.mp4-trow-on>.mp4-row{background:var(--mp4-on)}.mp4-trow .mp4-row-now{color:var(--mp4-fg3)}
 .mp4-row-head{display:flex;align-items:center;gap:8px;min-width:0}.mp4-row-head .mp4-row-title{flex:0 1 auto}
 .mp4-row-pc{position:relative;flex:none;display:inline-flex;color:var(--mp4-fg3)}.mp4-row-pc-dot{position:absolute;right:-4px;top:-4px;width:8px;height:8px;border-radius:999px;background:var(--dsw-alias-state-business-primary,#4176e6);box-shadow:0 0 0 2px var(--dsw-alias-bg-base,#fff)}
-.mp4-trow-out{all:unset;box-sizing:border-box;cursor:pointer;position:relative;display:flex;align-items:center;gap:8px;margin:0 8px 8px 36px;padding:4px 12px 4px 4px;align-self:flex-start;max-width:min(400px,calc(100% - 44px));border-radius:var(--dsw-radius-md,12px);border:1px solid var(--mp4-hair2);background:var(--dsw-alias-bg-layer-1,var(--mp4-bg))}.mp4-trow-out:hover{background:var(--mp4-hover)}.mp4-trow-out:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6)}
-.mp4-trow-out::before{content:"";position:absolute;left:-20px;top:-12px;width:16px;height:32px;border-left:1px solid var(--mp4-hair2);border-bottom:1px solid var(--mp4-hair2);border-bottom-left-radius:8px}
-.mp4-trow-out .mp4-thumb{flex:none;width:64px;height:48px}.mp4-trow-out .mp4-thumb-text{width:calc(200% - 8px)}
-.mp4-trow-out-text{display:flex;flex-direction:column;min-width:0}.mp4-trow-out-text b{font-size:14px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-trow-out-text span{font-size:14px;line-height:24px;color:var(--mp4-fg3)}
+.mp4-trow-out{all:unset;box-sizing:border-box;cursor:pointer;position:relative;display:block;margin:4px 8px 12px 36px;padding:0;align-self:flex-start;width:160px;border-radius:var(--dsw-radius-md,12px);border:1px solid var(--mp4-hair2);background:var(--dsw-alias-bg-layer-1,var(--mp4-bg))}.mp4-trow-out:hover{background:var(--mp4-hover)}.mp4-trow-out:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6)}
+.mp4-trow-out::before{content:"";position:absolute;left:-21px;top:-16px;width:16px;height:56px;border-left:1px solid var(--mp4-hair2);border-bottom:1px solid var(--mp4-hair2);border-bottom-left-radius:8px}
+.mp4-trow-out .mp4-thumb{height:100px;border:0;border-radius:var(--dsw-radius-md,12px);background:transparent}
 .mp4-task-manage{display:flex;flex-direction:column;gap:4px;padding:8px 0}.mp4-task-manage-acts{display:flex;gap:16px}.mp4-task-rename{display:flex;gap:8px;align-items:center}.mp4-task-rename .mp4-input{flex:1;min-width:0}
 .mp4-empty{display:flex;flex-direction:column;align-items:center;gap:4px;margin:48px auto 0;max-width:280px;text-align:center}.mp4-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;margin-bottom:8px;border-radius:12px;background:var(--rx-gray-3);color:var(--rx-gray-11)}.mp4-empty-title{margin:0;font-size:16px;line-height:24px;font-weight:500;color:var(--mp4-fg)}.mp4-empty-body{margin:0;font-size:14px;line-height:24px;color:var(--rx-gray-11)}
 .mp-retention-dialog .mp-handoff-form>label{margin:0;padding:12px 16px;border:.5px solid var(--rx-gray-6);background:var(--rx-gray-1)}.mp-retention-dialog .mp-handoff-form>label+label{margin-top:-16px;border-top-width:0}.mp-retention-dialog .mp-handoff-form>label:first-of-type{border-radius:12px 12px 0 0}.mp-retention-dialog .mp-handoff-form>label:last-of-type{border-radius:0 0 12px 12px}.mp-retention-dialog .mp-handoff-form>label:first-of-type:last-of-type{border-radius:12px}
