@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { dockHtml } from './dock.js'
 import { HUB_ID, todayView } from './hub.js'
 import { cardCovered } from './today.js'
+import { fingerprint as progressPrint } from './thread-progress.js'
 import { createHash } from 'node:crypto'
 import { diaryHtml } from './dream.js'
 import { todayHtml } from './today-page.js'
@@ -110,6 +111,8 @@ function card(project, thread, driver, deviceExecutions) {
     relatedThreadId: thread.relatedThreadId ?? null,
     assignee: thread.assignee, assigneeName: project.members.find(m => m.id === thread.assignee)?.name ?? thread.assignee,
     priority: thread.priority, state: thread.state, summary: thread.summary, checklist: thread.checklist,
+    // 进展摘要: where it stands in plain words (null until one is written; the board then shows what it showed before).
+    progress: thread.progress ? { now: thread.progress.now, waiting: thread.progress.waiting, next: thread.progress.next, milestones: thread.progress.milestones, at: thread.progress.at, current: thread.progress.fingerprint === progressPrint(project, thread) } : null,
     workspace: thread.workspace ?? null,
     gitlab: thread.gitlab ?? null,
     resolved: thread.resolved, openedAt: thread.openedAt, updatedAt: thread.updatedAt,
@@ -355,6 +358,7 @@ export function snapshot(store, driver, projectId, hubStore, devices, deviceExec
       coordinator: assistant(p, COORDINATOR, driver),
       mira: { ...assistant(p, MIRA, driver), pending: store.unread(p, MIRA).length, morningDay: p.morningDay },
       memory: p.memory,
+      progress: p.progress ? { text: p.progress.text, at: p.progress.at } : null,
       memoryNotes: [...(p.memoryNotes?.values() ?? [])].sort((a, b) => b.at - a.at).map(n => ({ subject: n.subject, text: n.text, version: n.version, at: n.at, by: memberName(p, n.by) })),
       cards: p.cardOrder.map(id => miraCard(p, p.cards.get(id))),
     },

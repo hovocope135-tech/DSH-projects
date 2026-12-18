@@ -547,7 +547,7 @@ export function createTools({ defineTool, store, driver, actions, files, devices
       },
     })
   }
-  if (computers) addComputerTools({ add, caller, platform, turnOf: exec => driver.turnOf(exec.agent.id), computers, actions, files, attachments, TEXT: STRING_OUT })
+  if (computers) addComputerTools({ add, caller, platform, turnOf: exec => driver.turnOf(exec.agent.id), computers, actions, files, attachments, modelOf: exec => driver.modelOf?.(exec.agent.id) ?? null, TEXT: STRING_OUT })
   if (devices) {
     const callDevice = async (exec, args, op, input) => {
       if (typeof exec.callId !== 'string' || !exec.callId) throw new Error('设备操作需要稳定的工具调用身份')

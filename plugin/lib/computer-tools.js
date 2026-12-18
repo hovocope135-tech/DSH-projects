@@ -101,7 +101,7 @@ export async function changeSetup(computers, { place, name, what, path, folder, 
   return `他点了允许，已经配好：「${name}」${plan.say}。接着做。`
 }
 
-export function addComputerTools({ add, caller, platform, turnOf = () => undefined, computers, actions, files, attachments, TEXT }) {
+export function addComputerTools({ add, caller, platform, turnOf = () => undefined, computers, actions, files, attachments, modelOf = () => null, TEXT }) {
   /** `hands: true` is DSH's own; `'look'` is for whoever carries the task out. */
   const HANDS = { hands: true }, LOOK = { hands: 'look' }
   const baseOf = (project, place) => ({ folder: project.computers?.get(place)?.folderId ?? null, project: { id: project.id, name: folderName(project) } })
@@ -326,7 +326,8 @@ export function addComputerTools({ add, caller, platform, turnOf = () => undefin
         render: (_args, value) => [{ type: 'text', text: value.text }, { type: 'image', attachment: value.image }],
       },
       async execute(_args, exec) {
-        const to = target(exec)
+        const to = target(exec), model = modelOf(exec)
+        if (model?.provider && computers.textOnly?.has(model.provider)) throw new Error(`现在用的模型（${model.model}）看不了图，截了屏你也看不到。告诉用户：在这个任务的模型菜单里换成 Gemini 3.8 Flash（或 Codex 额度的模型），换好再接着做`)
         if (computers.connected(to.place) && computers.info(to.place)?.screen === false) throw new Error(`「${to.name}」现在不让看屏幕。用 computer_setup（what 填 screen_on）请他点一下允许，点了就能看`)
         const data = await ask(to, 'look', {}, 60_000)
         const image = await attachments().saveImage({ data: Buffer.from(data.data, 'base64'), mediaType: data.type, name: 'screen.' + (data.type === 'image/png' ? 'png' : 'jpg') })

@@ -343,7 +343,8 @@ export class ProjectStore {
     const project = this.projects.get(event.projectId) ?? this.trash.get(event.projectId)
     if (project === undefined) return
     project.seq = Math.max(project.seq, event.seq)
-    project.updatedAt = event.at
+    // A progress summary (thread-progress.js) only describes the project: it does not make it the most recent one.
+    if (event.type !== 'thread.progress' && event.type !== 'project.progress') project.updatedAt = event.at
     project.events.push(event)
     switch (event.type) {
       case 'personal.protocol': project.personalVersion = event.version;project.configRevision = event.seq;break
@@ -537,6 +538,15 @@ export class ProjectStore {
         if (wake !== undefined && wake.status === 'pending') { wake.status = event.type === 'wake.fired' ? 'fired' : 'cancelled'; wake.closedAt = event.at }
         break
       }
+      // 进展摘要 (thread-progress.js): a plain-words summary of one task, and one of the whole project. They describe, change nothing.
+      case 'thread.progress': {
+        const thread = project.threads.get(event.forThread)
+        if (thread !== undefined) thread.progress = { fingerprint: event.fingerprint, now: event.now, waiting: event.waiting ?? '', next: event.next ?? '', milestones: event.milestones ?? [], at: event.at, tried: event.tried ?? event.at, rules: event.rules }
+        break
+      }
+      case 'project.progress':
+        project.progress = { fingerprint: event.fingerprint, text: event.text, at: event.at, tried: event.tried ?? event.at, rules: event.rules }
+        break
       case 'thread.reopened': {
         const thread = project.threads.get(event.threadId)
         if (thread === undefined) break
