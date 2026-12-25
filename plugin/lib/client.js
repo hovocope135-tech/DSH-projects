@@ -1965,7 +1965,11 @@ window.__ModuleLoader__.load({
 		// its own right-panel tabs, the goal strip above the composer, and cards for its tools inside the conversation.
 
 		/** Host services captured at apply time; null until the DSH shell provides them. */
-		const shell = { workspace: null, sidebar: null, sessions: null, showNav: null, showNative: null };
+		const shell = { workspace: null, sidebar: null, sessions: null };
+		/** Sessions this plugin owns: project conversations, tasks and Mira's own conversation. */
+		const projectSessions = new Set();
+		const PROJECTS_TAB_ID = "mira-projects-tab";
+		function rememberProjectSession(sessionId) { if (typeof sessionId === "string" && sessionId !== "") projectSessions.add(sessionId); }
 		const TASK_TAB_ID = "mira-projects.task", TASK_TAB_KIND = "mira-projects-task";
 		const CHANGES_TAB_ID = "mira-projects.changes", CHANGES_TAB_KIND = "mira-projects-changes";
 		const AGENTS_TAB_ID = "mira-projects.agents", AGENTS_TAB_KIND = "mira-projects-agents";
@@ -2207,6 +2211,7 @@ window.__ModuleLoader__.load({
 			if (shell.workspace) {
 				try {
 					const { sessionId } = await act("openChat", { projectId });
+					rememberProjectSession(sessionId);
 					shell.workspace.openSession(sessionId);
 					revealTabs(sessionId, [PROJECT_TASKS_KIND]);
 					return sessionId;
@@ -2272,6 +2277,7 @@ window.__ModuleLoader__.load({
 			// E2E #27: a task handed to Claude Code or Codex keeps the DSH conversation it had. Opening the task stays in that
 			// conversation (its panel shows the progress, its composer passes words on) instead of the plugin's older page.
 			const sessionId = thread && (isOutside(thread) ? thread.dshSessionId : thread.sessionId);
+			rememberProjectSession(sessionId);
 			if (sessionId && shell.workspace) {
 				try {
 					shell.workspace.openSession(sessionId);
@@ -3804,6 +3810,7 @@ window.__ModuleLoader__.load({
 			try {
 				if (shell.workspace) {
 					const { sessionId } = await act("openMiraChat", {});
+					rememberProjectSession(sessionId);
 					shell.workspace.openSession(sessionId);
 					if (!(options && options.keep)) revealTabs(sessionId, [MIRA_TABS[0].kind]);
 					miraFellBackAt = 0;
@@ -6374,14 +6381,57 @@ button.mp-lead{cursor:pointer}button.mp-lead:hover{color:var(--dsw-alias-label-s
 				document.addEventListener("keydown", onKey, true);
 				return () => document.removeEventListener("keydown", onKey, true);
 			}, "mira-projects: summon key");
-			// The left column answers "where": projects and the latest few things. DSH's own list is one click away.
-			ctx.effect(() => ctx.slots.inject("sidebar.workspaces", () => {
-				let dispose = null;
-				shell.showNav = () => { if (!dispose) dispose = ctx.slots.register({ name: "sidebar.workspaces", priority: -10 }, WorkspaceProjects); };
-				shell.showNative = () => { dispose?.(); dispose = null; };
-				shell.showNav();
-				return () => { shell.showNative(); shell.showNav = null; shell.showNative = null; };
-			}), "mira-projects: left column");
+			// Sessions that belong to the plugin, so the 项目 tab stays put when one of them opens.
+			ctx.effect(() => {
+				const state = sharedFeed(STATE_URL + "?" + new URLSearchParams({ project: "" }), EMPTY_STATE);
+				const personal = sharedFeed("api/mira-projects/personal", { loaded: false, sessionId: null });
+				const refresh = () => {
+					for (const p of state.getSnapshot().projects || []) {
+						rememberProjectSession(p.chatSessionId);
+						for (const t of p.threads || []) { rememberProjectSession(t.sessionId); rememberProjectSession(t.dshSessionId); }
+					}
+					rememberProjectSession(personal.getSnapshot().sessionId);
+				};
+				const a = state.subscribe(refresh), b = personal.subscribe(refresh);
+				refresh();
+				return () => { a(); b(); };
+			}, "mira-projects: project sessions");
+			// Keep DSH's own workspace browser. Projects join 任务/定时 in the sidebar tab strip
+			// (@michengai/dsh-automation's NativeTabRegistry); the panellist entry stays for the projects page.
+			ctx.effect(() => {
+				let registry = null, dispose = null, timer = null, stopped = false, offSlots = null;
+				const findRegistry = () => {
+					let entries = [];
+					try { entries = ctx.slots.entriesOfSlot("sidebar.workspaces") || []; } catch (_e) { return null; }
+					for (const entry of entries) {
+						const found = entry && entry.component && entry.component.__dshNativeTabs;
+						if (found && found.version === 1 && typeof found.insert === "function" && typeof found.getTabs === "function") return found;
+					}
+					return null;
+				};
+				const sync = () => {
+					if (stopped) return;
+					const next = findRegistry();
+					if (next !== registry) {
+						try { dispose?.(); } catch (_e) { /* the old registry may be gone */ }
+						dispose = null; registry = next;
+					}
+					if (!registry || registry.getTabs().some(tab => tab && tab.id === PROJECTS_TAB_ID)) return;
+					dispose = registry.insert({
+						id: PROJECTS_TAB_ID,
+						order: 20,
+						label: h("span", { style: { display: "inline-flex", alignItems: "center", gap: 5 } }, h(ProjectsIcon, { size: 14 }), h("span", null, "项目")),
+						matchSession: sessionId => projectSessions.has(sessionId),
+						render: props => h(WorkspaceProjects, { wide: !props || props.wide !== false }),
+					});
+				};
+				try { offSlots = ctx.slots.subscribe("sidebar.workspaces", sync); } catch (_e) { offSlots = null; }
+				window.addEventListener("dsh-native-sidebar-change", sync);
+				sync();
+				let tries = 0;
+				timer = window.setInterval(() => { sync(); if (registry || ++tries >= 40) { window.clearInterval(timer); timer = null; } }, 250);
+				return () => { stopped = true; if (timer) window.clearInterval(timer); window.removeEventListener("dsh-native-sidebar-change", sync); try { offSlots?.(); } catch (_e) {} try { dispose?.(); } catch (_e) {} };
+			}, "mira-projects: project tab");
 
 			ctx.effect(() => ctx.slots.inject("main", () => {
 				const dispose = ctx.slots.register({ name: "main", key: PANEL_ID, locale: NS }, ProjectsPage);
@@ -6402,7 +6452,6 @@ button.mp-lead{cursor:pointer}button.mp-lead:hover{color:var(--dsw-alias-label-s
 				window.addEventListener("popstate", restore); window.addEventListener("hashchange", restore);window.addEventListener("mira-projects:navigate", restore);window.addEventListener("mira-personal:navigate", restore);window.addEventListener("mira-projects:create", create);
 				const off = ctx.layout.panelInfo.subscribe(() => {
 					const active = ctx.layout.panelInfo.getSnapshot().activePanelId;
-					if (active === HOME_ID || active === PANEL_ID) shell.showNav?.();
 					if (active === HOME_ID && (!isHomeRoute() || homeIsFallbackOnly())) { openMira();return; }
 					// 「项目」 opens the index of every project.
 					if (active === PANEL_ID && !readRoute() && !isIndexRoute() && window.location.hash !== "#mira-projects-new") { navigateIndex();return; }
